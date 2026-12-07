@@ -27,7 +27,7 @@ Check-only commands for the gate. **When** is `always`, a path condition, or `re
 | test      | `node --test test/glance.test.mjs test/schedule.test.mjs test/smoke.test.mjs test/terminal.test.mjs test/release.test.mjs` | always                                                                       |
 | mod tests | `claude plugin test .`                                                                           | always                                                                       |
 | validate  | `claude plugin validate .`                                                                       | always                                                                       |
-| typecheck | `npx -y -p typescript@5.6.3 tsc -p . --noEmit`                                                   | the range ends at `HEAD` (it needs `.claude-plugin/types/`, which the engine writes and git ignores, so it can't run in a worktree) |
+| typecheck | `npx -y -p typescript tsc -p . --noEmit`                                                   | the range ends at `HEAD` (it needs `.claude-plugin/types/`, which the engine writes and git ignores, so it can't run in a worktree) |
 | paint     | `pwsh -File build.ps1 -Check`                                                                    | `paint.cs`, `paint.exe`, or `build.ps1` changed (Windows only)               |
 
 **Never run:** `build.ps1` without `-Check` (it swaps in a new `paint.exe`); `node test/live/run.mjs` (it opens real Claude Code windows signed in as the user and spends tokens); `node .github/scripts/release.mjs prepare <ref>` (rewrites `plugin.json`'s version and `CHANGELOG.md`; CI's `version` job runs it); `node .github/scripts/preview.mjs` (rewrites the README's SVGs); `gh workflow run` or anything that dispatches CI.
@@ -99,7 +99,7 @@ Paths left out of the diff the reviewers read: `paint.exe` (a committed binary; 
 - Hook stdin comes from Claude Code on the same machine, as the same user, but its fields carry model- and user-controlled text (`prompt`, `tool_name`, `tool_input`, `session_id`).
 - Blocker: a spawn with `shell: true`, or a command string built from event fields. Every spawn in `glance.mjs` and `hooks/register.tsx` passes an argv array; `paint.cs` starts Node with `UseShellExecute = false` and passes the session id only on stdin.
 - Blocker: a file path built from an event field without `safeId()`.
-- Warning: anything written outside `~/.claude/state/glance/` and `~/.claude/glance.json` (the colors `/glance-color` saves), or painted anywhere but the session's own pane.
+- Warning: anything written outside `~/.claude/state/glance/` and `~/.claude/glance.json` (the colors `/glance-color` saves), other than the plugin's own install through `/glance-update` (`git pull --ff-only` and `claude plugin update`) and the engine's `$.store`, or painted anywhere but the session's own pane.
 - `debug.jsonl` records prompt text, but only while the user has created the `debug` file or set `GLANCE_DEBUG`; that opt-in is deliberate.
 
 ### comment-reviewer: README as the record
