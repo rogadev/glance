@@ -2,6 +2,7 @@
 // the checklist's flows, then run:
 //   node smoke-runner.mjs <repoRoot> <baseUrl> <outDir> [themeStorageKey]
 // Playwright loads from <repoRoot>/node_modules, so nothing is installed.
+/* global document, innerWidth -- page.evaluate callbacks run in the browser */
 import { createRequire } from "node:module";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

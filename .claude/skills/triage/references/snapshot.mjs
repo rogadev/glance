@@ -773,8 +773,11 @@ const inline = (s) => flat(s).replace(/`/g, "'").replace(/\|/g, "/");
 function fenced(s) {
   const text = (s ?? "").trim();
   if (!text) return "_empty_";
-  const run = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
-  const fence = "`".repeat(Math.max(3, run + 1));
+  const longest = Math.max(
+    0,
+    ...[...text.matchAll(/`+/g)].map((m) => m[0].length),
+  );
+  const fence = "`".repeat(Math.max(3, longest + 1));
   return `${fence}text\n${text}\n${fence}`;
 }
 const fmtRefs = (list, f) => list.map(f).join(", ");

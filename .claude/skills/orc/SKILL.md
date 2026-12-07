@@ -1,6 +1,6 @@
 ---
 name: orc
-pack: orc-pack@2.7.0
+pack: orc-pack@2.7.1
 description: Works GitHub issues end to end in any repo, one at a time in this session - read, plan, pin the behaviour in tests, build, screenshot UI, update the docs, and commit each issue, with the run shown as a paceline progress bar. Takes one issue, a list, a range, "next N" to pick the N most important open issues from the board, or a plain-text request to work as if it were an issue, for example "/orc 356", "/orc 356 357 360", "/orc 350-360", "/orc next 10", or "/orc add a CSV export to the reports page". `/do` is the same skill under another name, and `/fix` runs it on a review's findings.
 argument-hint: "<issue> [<issue> ...] | <first>-<last> | next [N] | <text request>"
 disable-model-invocation: true
@@ -67,7 +67,7 @@ At every scope, named items included, a finding the code shows is false gets no 
 
 - **build:** build it like a finding.
 - **file:** file every one with the `issues` skill in one unattended run, from the entries' titles, evidence, sizes, and repos. An entry that names an existing issue gets linked in the report, not filed.
-- **run:** after the fixes, run the command. Fix a failure the reviewed range or your fixes caused, and report any other. Commit nothing the check itself wrote unless the repo commits that output.
+- **run:** after the fixes, run the command, unless the profile's **Never run** lists it or it would lose data, spend money, or need a person: then carry it into your report as an owner item, with the command and why. Fix a failure the reviewed range or your fixes caused, and report any other. Commit nothing the check itself wrote unless the repo commits that output.
 - **issue:** comment on, close, or reopen the issue as written, with the push (**When the owner says push**); until then, list it in the report as waiting on the push. Close one only after checking its `Done when` lines yourself, as step 1 does.
 
 Re-decide an entry only when the code now contradicts its reason, and say how to reverse your call. Items under **Needs your attention** stay the owner's: carry each into your report with its recommendation; they don't stop the run. **Review notes** need nothing. An older report has no **Decisions** section: route each item under its **Needs your attention** as `/orc-review`'s step 4 table does, and act on the result here.

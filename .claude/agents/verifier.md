@@ -1,6 +1,6 @@
 ---
 name: verifier
-pack: orc-pack@2.7.0
+pack: orc-pack@2.7.1
 description: Skeptical validator that independently checks review findings against the actual code. Use after code-review subagents return findings to filter out false positives and confirm real issues before acting on them.
 model: claude-opus-5-5
 effort: high

@@ -215,8 +215,9 @@ function invocation(o) {
   const t = textOf(o.message?.content);
   const m = t.match(/<command-name>\/?(?:[\w-]+:)?([\w-]+)<\/command-name>/);
   if (!m || !ORC_SKILLS.includes(m[1])) return null;
-  const args = t.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1] ?? "";
-  return { skill: m[1], args: args.trim() };
+  const skillArgs =
+    t.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1] ?? "";
+  return { skill: m[1], args: skillArgs.trim() };
 }
 
 // The issues a session worked: numbers on its commit commands' Closes, Fixes, and Refs lines and
@@ -439,11 +440,11 @@ function toolMix(lines) {
     if (["Grep", "Glob", "LSP"].includes(c.name)) mix.search += 1;
     else if (c.name === "Bash" && SEARCH_BASH.test(c.input?.command ?? ""))
       mix.search += 1;
-    else if (c.name === "Read")
-      edited.has(path.normalize(String(c.input?.file_path ?? "")))
-        ? (mix.editRead += 1)
-        : (mix.explore += 1);
-    else if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(c.name))
+    else if (c.name === "Read") {
+      if (edited.has(path.normalize(String(c.input?.file_path ?? ""))))
+        mix.editRead += 1;
+      else mix.explore += 1;
+    } else if (["Edit", "Write", "MultiEdit", "NotebookEdit"].includes(c.name))
       mix.edit += 1;
     else mix.other += 1;
   }
@@ -454,7 +455,7 @@ function summarizeSubagents(sessionDir) {
   const dir = path.join(sessionDir, "subagents");
   const byToolUse = new Map();
   if (!fs.existsSync(dir)) return byToolUse;
-  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"))) {
     const base = f.replace(/\.jsonl$/, "");
     const metaPath = path.join(dir, `${base}.meta.json`);
     const meta = fs.existsSync(metaPath)
@@ -627,7 +628,7 @@ function summarizeSession(file) {
 
 const sessions = [];
 for (const dir of projectDirs) {
-  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"))) {
     const s = summarizeSession(path.join(dir, f));
     if (s) sessions.push(s);
   }

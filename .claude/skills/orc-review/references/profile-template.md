@@ -20,7 +20,7 @@ This is a project profile for orc-pack's `orc-review` skill. First check that th
 
 ## Checks
 
-Check-only commands for the gate. **When** is `always`, a path condition, or `remind` (the review never runs it; when the condition's paths change, `/fix` runs it after its fixes). The `install` row is the frozen install orc-review runs inside a range's worktree, never a link to another checkout's install.
+Check-only commands for the gate. **When** is `always`, a path condition, or `remind` (the review never runs it; when the condition's paths change, `/fix` runs it after its fixes, unless it's on **Never run**, loses data, spends money, or needs a person: then the report names it for you). The `install` row is the frozen install orc-review runs inside a range's worktree, never a link to another checkout's install.
 
 | Check     | Command     | When     |
 | --------- | ----------- | -------- |
