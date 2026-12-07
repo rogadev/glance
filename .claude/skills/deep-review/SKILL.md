@@ -2,22 +2,24 @@
 name: deep-review
 description: Deep review of a branch or range in glance (a Claude Code mod: a Node hook script, a TypeScript hooks module, and a Windows console painter), sized to what changed. Use when the user says "/deep-review", "review my branch", "review dev before the PR", or "is this ready to merge".
 argument-hint: "[ref | a..b | #PR | working] [quick | full] [auto]"
-based-on: orc-review@1.22.0
-template: 4
-template-reviewed: 4
+based-on: orc-review@2.7.0
+template: 6
+template-reviewed: 6
 ---
 
 # Deep review: glance
 
-This is a project profile for orc-pack's `orc-review` skill. Invoke the `orc-review` skill with `$ARGUMENTS (profile: .claude/skills/deep-review/SKILL.md)` and run its workflow with the profile below. Edit only the profile; the workflow lives in `orc-review` and updates with the pack. The pack's generic lanes are the base; **Repo lanes** adds this project's specialists only where the base is thin.
+This is a project profile for orc-pack's `orc-review` skill. First check that this repo's own `.claude/` holds `skills/orc-review/SKILL.md`, `skills/orc/references/standards/`, and, in `agents/`, every generic lane `orc-review` dispatches (`quality-reviewer`, `security-reviewer`, `architecture-reviewer`, `ui-reviewer`, `test-coverage-reviewer`, `comment-reviewer`, `fallow`, `usages`, `verifier`, `lint`, `typecheck`, and `test`). When any is missing, even if `~/.claude/` or a plugin has it, stop: name the missing pieces, say the fix is `/orc-review update`, which installs them at project scope to commit with this profile, and run no lanes. Never run a partial review. Otherwise invoke the `orc-review` skill with `$ARGUMENTS (profile: .claude/skills/deep-review/SKILL.md)` and run its workflow with the profile below. Edit only the profile; the workflow lives in `orc-review` and updates with the pack. The pack's generic lanes are the base; **Repo lanes** adds this project's specialists only where the base is thin.
 
 ## Stack
 
-- **Framework:** none. Plain Node ES modules (`glance.mjs`, `schedule.mjs`, Node 20 and 22 in CI), a Claude Code hooks module in TypeScript (`hooks/register.tsx`, engine 2.1.319), and a C# console helper (`paint.cs`, built with the .NET Framework `csc.exe`). No framework playbook.
+- **Framework:** none. Plain Node ES modules (`glance.mjs`, `schedule.mjs`; CI tests on Node 20, 24, and 26), a Claude Code hooks module in TypeScript (`hooks/register.tsx`, engine 2.1.319), and a C# console helper (`paint.cs`, built with the .NET Framework `csc.exe`). No framework playbook.
 - **Platform:** none (a Claude Code plugin installed from this repo through `.claude-plugin/marketplace.json`). No platform playbook.
 - **Run locally:** there is no app to serve. On the maintainer's machine this folder is the live install (`CLAUDE_CODE_PLUGIN_DIRS`), so a new Claude Code session runs the working copy.
 
 ## Checks
+
+Check-only commands for the gate. **When** is `always`, a path condition, or `remind` (the review never runs it; when the condition's paths change, `/fix` runs it after its fixes).
 
 | Check     | Command                                                                                          | When                                                                         |
 | --------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
@@ -27,9 +29,8 @@ This is a project profile for orc-pack's `orc-review` skill. Invoke the `orc-rev
 | validate  | `claude plugin validate .`                                                                       | always                                                                       |
 | typecheck | `npx -y -p typescript@5.6.3 tsc -p . --noEmit`                                                   | the range ends at `HEAD` (it needs `.claude-plugin/types/`, which the engine writes and git ignores, so it can't run in a worktree) |
 | paint     | `pwsh -File build.ps1 -Check`                                                                    | `paint.cs`, `paint.exe`, or `build.ps1` changed (Windows only)               |
-| live      | `node test/live/run.mjs`                                                                         | remind: `glance.mjs`, `hooks/register.tsx`, or `test/live/**` changed        |
 
-**Never run:** `build.ps1` without `-Check` (it swaps in a new `paint.exe`); `node test/live/run.mjs` (it opens real Claude Code windows signed in as the user and spends tokens, so it's a reminder only); `gh workflow run` or anything that dispatches CI.
+**Never run:** `build.ps1` without `-Check` (it swaps in a new `paint.exe`); `node test/live/run.mjs` (it opens real Claude Code windows signed in as the user and spends tokens); `node .github/scripts/release.mjs prepare <ref>` (rewrites `plugin.json`'s version and `CHANGELOG.md`; CI's `version` job runs it); `node .github/scripts/preview.mjs` (rewrites the README's SVGs); `gh workflow run` or anything that dispatches CI.
 
 ## Platform constraints
 
@@ -48,7 +49,6 @@ This is a project profile for orc-pack's `orc-review` skill. Invoke the `orc-rev
 | Server           | None: no server, routes, or jobs.                                                                                                                                                       |             |
 | Data             | None: no database. Per-session state files under `~/.claude/state/glance/` are Logic.                                                                                                   |             |
 | UI               | None as files: the Claude Desktop band and the command output text live in `hooks/register.tsx` and are classified by hunk.                                                             |             |
-| Tests            | `test/**`                                                                                                                                                                               |             |
 | Config and infra | `.github/workflows/*.yml`, `.github/dependabot.yml`, `.claude-plugin/*.json`, `hooks/hooks.json`, `.github/scripts/release.mjs`, `tsconfig.json`, `.gitattributes`, `build.ps1`, `types/index.d.ts` |             |
 
 ## Repo lanes
@@ -60,7 +60,7 @@ None: the generic lanes cover this project. The reliability rules that matter mo
 
 ## Ignore
 
-Paths left out of the diff the reviewers read: `paint.exe` (a committed binary; CI checks it was built from `paint.cs`), `.claude-plugin/types/` (written by the engine, gitignored), `CHANGELOG.md` (written by Release Please; none yet).
+Paths left out of the diff the reviewers read: `paint.exe` (a committed binary; CI checks it was built from `paint.cs`), `CHANGELOG.md` (CI's `version` job writes each section with `.github/scripts/release.mjs`).
 
 ## Architecture
 
@@ -68,7 +68,7 @@ Paths left out of the diff the reviewers read: `paint.exe` (a committed binary; 
 - `schedule.mjs` holds the cron and `/loop` wakeup math that `decide()` uses; it's pure too.
 - `hooks/register.tsx` (the mod) only forwards events to `glance.mjs` through `$.process.run` and draws the Desktop band from the state line `glance.mjs` prints. It holds no rules of its own beyond what to forward and when (the `isWorking` settle wait, ignoring its own commands).
 - Painting: `paint.exe` (from `paint.cs`) on Windows, the tty painter in `glance.mjs` on macOS and Linux. `paint.exe` is committed and rebuilt only with `build.ps1`.
-- `test/live/` drives real interactive sessions on Windows and is never part of CI.
+- `test/live/` drives real interactive sessions on Windows and is never part of CI. A change to `glance.mjs`, `hooks/register.tsx`, or `test/live/**` needs the owner to run `node test/live/run.mjs` on Windows: it opens signed-in Claude Code windows and spends tokens.
 - Release flow: work lands on `dev`, `main` takes pull requests from `dev` only, CI's `version` job versions from conventional commits on the `dev` to `main` pull request, and the merge publishes the release. Commit subjects decide the version, so a mislabeled `feat:` or `fix:` is a real defect.
 
 ## Intentional non-issues
@@ -97,10 +97,10 @@ Paths left out of the diff the reviewers read: `paint.exe` (a committed binary; 
 ### security-reviewer: trust model
 
 - Hook stdin comes from Claude Code on the same machine, as the same user, but its fields carry model- and user-controlled text (`prompt`, `tool_name`, `tool_input`, `session_id`).
-- Blocker: a spawn with `shell: true`, or a command string built from event fields. Every spawn today passes an argv array.
+- Blocker: a spawn with `shell: true`, or a command string built from event fields. Every spawn in `glance.mjs` and `hooks/register.tsx` passes an argv array; `paint.cs` starts Node with `UseShellExecute = false` and passes the session id only on stdin.
 - Blocker: a file path built from an event field without `safeId()`.
-- Warning: anything written outside `~/.claude/state/glance/`, or painted anywhere but the session's own pane.
-- `debug.jsonl` records prompt text, but only while the user has created the `debug` file; that opt-in is deliberate.
+- Warning: anything written outside `~/.claude/state/glance/` and `~/.claude/glance.json` (the colors `/glance-color` saves), or painted anywhere but the session's own pane.
+- `debug.jsonl` records prompt text, but only while the user has created the `debug` file or set `GLANCE_DEBUG`; that opt-in is deliberate.
 
 ### comment-reviewer: README as the record
 
