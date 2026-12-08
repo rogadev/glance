@@ -248,6 +248,22 @@ test('SessionStart prunes week-old moved-aside and temp files, and keeps newer o
   hook(dir, { hook_event_name: 'SessionStart', session_id: 'smoke-18', source: 'startup' });
   const left = fs.readdirSync(state);
   for (const name of names) assert.equal(left.includes(name), name.startsWith('fresh'), name);
+  assert.doesNotMatch(fs.readFileSync(path.join(state, 'events.log'), 'utf8'), /prune-failed/);
+});
+
+test('a file the cleanup cannot remove is logged, and the cleanup carries on past it', (t) => {
+  const { dir, state } = home();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(state, 'a.json', 'kept'), { recursive: true });
+  const files = ['b.json', 'c.json.bad', 'd.json.1234.tmp'];
+  for (const name of files) fs.writeFileSync(path.join(state, name), '{}');
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  for (const name of ['a.json', ...files]) fs.utimesSync(path.join(state, name), old, old);
+  hook(dir, { hook_event_name: 'SessionStart', session_id: 'smoke-20', source: 'startup' });
+  const left = fs.readdirSync(state);
+  assert.equal(left.includes('a.json'), true);
+  for (const name of files) assert.equal(left.includes(name), false, name);
+  assert.match(fs.readFileSync(path.join(state, 'events.log'), 'utf8'), / prune-failed:ERR_FS_EISDIR a\.json\n/);
 });
 
 test('a snapshot gives a scheduled wakeup the minutes until it is due', (t) => {

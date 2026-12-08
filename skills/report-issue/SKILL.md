@@ -75,7 +75,7 @@ Read the installed source for the path the symptom goes through and say what lik
 - A notice glance showed: search the source for its exact text (`hooks/register.tsx` holds the notices) and read the surrounding error handling, to see every condition that can trigger it.
 - A pane on the wrong color: find the event in the log that set it, then the rule for that event in `decide()` in `glance.mjs`.
 - `paint-failed:<reason>`: the reasons and Windows exit codes are listed in `paint.cs` and `glance.mjs`.
-- `state-unreadable:<code>`, `state-write-failed:<code>`, `lock-timeout`, or `lock-stale` on a line: glance couldn't read or save the session's state file, or ran without its lock. The code names the cause (for example `EBUSY` when another process held the file). Read `readState()`, `saveState()`, and `withLock()` in `glance.mjs`.
+- `state-unreadable:<code>`, `state-write-failed:<code>`, `lock-timeout`, or `lock-stale` on a line: glance couldn't read or save the session's state file, or ran without its lock. The code names the cause (for example `EBUSY` when another process held the file). Read `readState()`, `saveState()`, and `withLock()` in `glance.mjs`. A `prune-failed:<code> <name>` line, on a line of its own, means the week-old cleanup at session start couldn't remove that file; read `pruneOldStates()`.
 
 Separate what you confirmed from what you suspect. "The log shows `Stop -> working [background-running] bg=1`, so glance believed a background shell was still running" is a finding. "Probably a timeout" is a hypothesis and must be labeled as one. If you can't explain it, say so; an honest "unknown cause" with good evidence beats a confident wrong one.
 

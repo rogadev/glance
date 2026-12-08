@@ -163,7 +163,7 @@ Events from inside a subagent never cover up a question the main thread is waiti
 - `idle_prompt` (Claude waiting 60+ seconds) forces needs-you when no subagents are live.
 - A lock left behind by a dead hook is broken after 3 seconds; after 2 seconds of waiting the hook paints anyway rather than drop the event. The log line says when either happens.
 - A state file glance can't read (another process holding it, for example) never loses the background work it tracks: the event paints from the blank state, so a `Stop` still falls back to needs you, but saves nothing over the file, and the next event reads it intact. Only `/glance-fix` saves over it, since clearing the pane is what it's for. A file that doesn't hold JSON is moved aside to `<session_id>.json.bad`, and the session starts fresh.
-- State files untouched for 7 days are pruned on the next `SessionStart`, with any `.json.bad` or leftover `.tmp` file that old.
+- State files untouched for 7 days are pruned on the next `SessionStart`, with any `.json.bad` or leftover `.tmp` file that old. A file the cleanup can't remove is skipped and logged as `prune-failed:<code> <name>`, and the rest are still pruned.
 
 ## Things verified by experiment (2026-11-07, Claude Code 2.1.319, unless an entry gives its own date)
 

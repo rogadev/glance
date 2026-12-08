@@ -1161,16 +1161,27 @@ function main() {
 
 // Sessions that crash never send SessionEnd; drop their state after a week,
 // with any state file moved aside as unreadable and any temp file a failed
-// save left behind.
+// save left behind. A file it can't remove is logged and skipped, so the rest
+// still go; one another session's cleanup removed meanwhile is skipped quietly.
 function pruneOldStates() {
   const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const failed = (err, what) => log(`${new Date().toISOString()} prune-failed:${err.code || err.message} ${what}`);
+  let names;
   try {
-    for (const name of fs.readdirSync(CONFIG.stateDir)) {
-      if (!/\.json(\.bad)?$|\.tmp$/.test(name)) continue;
-      const file = path.join(CONFIG.stateDir, name);
+    names = fs.readdirSync(CONFIG.stateDir);
+  } catch (err) {
+    failed(err, CONFIG.stateDir);
+    return;
+  }
+  for (const name of names) {
+    if (!/\.json(\.bad)?$|\.tmp$/.test(name)) continue;
+    const file = path.join(CONFIG.stateDir, name);
+    try {
       if (fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
+    } catch (err) {
+      if (err.code !== 'ENOENT') failed(err, name);
     }
-  } catch {}
+  }
 }
 
 function sleep(ms) {
