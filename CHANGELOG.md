@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.3](https://github.com/rogadev/glance/compare/v0.6.2...v0.6.3) (2026-12-08)
+
+### Bug Fixes
+
+* never save over a state file glance couldn't read ([e2f9e36](https://github.com/rogadev/glance/commit/e2f9e36a1441a7a2694d185d00e9f36941071552))
+* keep pruning old session files past one that can't be removed ([b92630c](https://github.com/rogadev/glance/commit/b92630c7a8bd4d2480edabea845270510fd15d53))
+
 ## [0.6.2](https://github.com/rogadev/glance/compare/v0.6.1...v0.6.2) (2026-11-23)
 
 ### Bug Fixes
