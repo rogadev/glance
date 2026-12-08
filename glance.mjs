@@ -703,6 +703,21 @@ function saveColors(colors) {
 }
 
 /**
+ * Reads the state for /glance-check and /glance-color, which save nothing and
+ * so leave an unreadable file as it is.
+ *
+ * @param {string} stateFile
+ * @param {string} lockNote What withLock() said about the lock.
+ * @returns {{state: object, note: string}} The state (blank when unreadable),
+ *   and the lock and read markers for the log line.
+ */
+function readForReport(stateFile, lockNote) {
+  const { unreadable, ...state } = readState(stateFile);
+  const note = [lockNote, unreadable && `state-unreadable:${unreadable}`].filter(Boolean).join(' ');
+  return { state, note };
+}
+
+/**
  * /glance-color: shows the colors, or changes one and repaints this pane in
  * it. Other sessions read the file at their next event. Changes no state.
  */
@@ -727,14 +742,15 @@ function color(input, stateFile, saved) {
   report.colors = { workingColor: CONFIG.workingColor, standbyColor: CONFIG.standbyColor };
   report.custom = Object.keys(custom);
   let state = emptyState();
-  withLock(stateFile + '.lock', () => {
-    state = readState(stateFile);
+  let note = '';
+  withLock(stateFile + '.lock', (lockNote) => {
+    ({ note, state } = readForReport(stateFile, lockNote));
     if (report.changed) report.paint = paint(osc(state.state));
   });
   const what = report.error ? 'error' : report.changed ? report.changed.action : 'show';
   log(
     `${new Date().toISOString()} ${String(input.session_id || '').slice(0, 8)} main GlanceColor ${what} ` +
-      `working:${CONFIG.workingColor} standby:${CONFIG.standbyColor}${report.paint ? ' ' + report.paint : ''}`,
+      `working:${CONFIG.workingColor} standby:${CONFIG.standbyColor}${note ? ' ' + note : ''}${report.paint ? ' ' + report.paint : ''}`,
   );
   // The state line first, as apply() prints it, so the mod's band takes the new color.
   if (input.glance_via === 'mod') process.stdout.write(stateLine(state, Date.now()) + '\n');
@@ -751,8 +767,9 @@ function check(input, stateFile) {
   sleep(CONFIG.checkFlashMs);
   let restore = '';
   let state = emptyState();
-  withLock(stateFile + '.lock', () => {
-    state = readState(stateFile);
+  let note = '';
+  withLock(stateFile + '.lock', (lockNote) => {
+    ({ note, state } = readForReport(stateFile, lockNote));
     restore = paint(osc(state.state));
   });
   const report = {
@@ -768,7 +785,10 @@ function check(input, stateFile) {
     state: `${state.state} [${state.reason}]`,
     background: Object.keys(liveBackground(state, Date.now())).length,
   };
-  log(`${new Date().toISOString()} ${String(input.session_id || '').slice(0, 8)} main GlanceCheck -> ${report.state} flash:${flash} restore:${restore} terminal:${report.terminal.name}`);
+  log(
+    `${new Date().toISOString()} ${String(input.session_id || '').slice(0, 8)} main GlanceCheck -> ${report.state}` +
+      `${note ? ' ' + note : ''} flash:${flash} restore:${restore} terminal:${report.terminal.name}`,
+  );
   // The state line first, as apply() prints it, so the mod's band stays current.
   if (input.glance_via === 'mod') process.stdout.write(stateLine(state, Date.now()) + '\n');
   process.stdout.write(JSON.stringify(report) + '\n');
@@ -920,11 +940,88 @@ function safeId(id) {
   return String(id || 'unknown').replace(/[^A-Za-z0-9_-]/g, '_');
 }
 
-function readState(file) {
+// A read or rename of a session's state file that fails gets this many tries,
+// this far apart, before glance gives up on it: another process (an antivirus
+// scan, a reader on Windows) usually lets go of the file within that time.
+const STATE_TRIES = 5;
+const STATE_RETRY_MS = 20;
+
+/**
+ * Reads a session's state file. A missing file is a new session's blank
+ * state. Any other failure is retried, and when every try fails, the blank
+ * state comes back with `unreadable` set to why, so the caller knows not to
+ * save over a file that may still hold the real state.
+ *
+ * @param {string} file The state file's path.
+ * @param {{readFileSync: (file: string, encoding: 'utf8') => string}} [io] The
+ *   fs functions it uses; the tests pass a stand-in.
+ * @returns {object} The state, or the blank state with `unreadable` set to the
+ *   error code ('parse' when the file doesn't hold a JSON object).
+ */
+export function readState(file, io = fs) {
+  let code;
+  for (let tries = 1; ; tries++) {
+    try {
+      const saved = JSON.parse(io.readFileSync(file, 'utf8'));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) return { ...emptyState(), ...saved };
+      code = 'parse';
+    } catch (err) {
+      if (err.code === 'ENOENT') return emptyState();
+      code = err instanceof SyntaxError ? 'parse' : err.code || err.message;
+    }
+    if (tries === STATE_TRIES) return { ...emptyState(), unreadable: code };
+    sleep(STATE_RETRY_MS);
+  }
+}
+
+/**
+ * Saves a session's state file whole: written to a temp file, then renamed
+ * over it, so a hook that reads it meanwhile never sees half a file.
+ *
+ * @param {string} file The state file's path.
+ * @param {object} data The state to save.
+ * @param {{writeFileSync: Function, renameSync: Function, rmSync: Function}} [io]
+ *   The fs functions it uses; the tests pass a stand-in.
+ * @returns {string} '' once saved, or `state-write-failed:<code>` for the log.
+ */
+export function saveState(file, data, io = fs) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  let code;
   try {
-    return { ...emptyState(), ...JSON.parse(fs.readFileSync(file, 'utf8')) };
+    io.writeFileSync(tmp, JSON.stringify(data));
+    for (let tries = 1; ; tries++) {
+      try {
+        io.renameSync(tmp, file);
+        return '';
+      } catch (err) {
+        code = err.code || err.message;
+      }
+      if (tries === STATE_TRIES) break;
+      sleep(STATE_RETRY_MS);
+    }
+  } catch (err) {
+    code = err.code || err.message;
+  }
+  try {
+    io.rmSync(tmp, { force: true });
   } catch {
-    return emptyState();
+    // SessionStart prunes a temp file left behind once it's a week old.
+  }
+  return `state-write-failed:${code}`;
+}
+
+/**
+ * Moves a state file that holds no JSON object aside, to `<file>.bad`
+ * (replacing an older one), so the session can save again.
+ *
+ * @returns {string} The log marker: `state-unreadable:parse` and how the move went.
+ */
+function moveAside(file) {
+  try {
+    fs.renameSync(file, `${file}.bad`);
+    return 'state-unreadable:parse moved-aside';
+  } catch (err) {
+    return `state-unreadable:parse move-failed:${err.code || err.message}`;
   }
 }
 
@@ -1058,29 +1155,52 @@ function main() {
   // Hooks for one session can run at the same moment (for example SubagentStart
   // and the Agent tool's PostToolUse), so read, decide, write, and paint under a
   // lock. That keeps the state file and the pane color in event order.
-  withLock(stateFile + '.lock', () => apply(input, stateFile));
+  withLock(stateFile + '.lock', (lockNote) => apply(input, stateFile, lockNote));
   if (input.hook_event_name === 'SessionStart') pruneOldStates();
 }
 
-// Sessions that crash never send SessionEnd; drop their state after a week.
+// Sessions that crash never send SessionEnd; drop their state after a week,
+// with any state file moved aside as unreadable and any temp file a failed
+// save left behind. A file it can't remove is logged and skipped, so the rest
+// still go; one another session's cleanup removed meanwhile is skipped quietly.
 function pruneOldStates() {
   const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const failed = (err, what) => log(`${new Date().toISOString()} prune-failed:${err.code || err.message} ${what}`);
+  let names;
   try {
-    for (const name of fs.readdirSync(CONFIG.stateDir)) {
-      if (!name.endsWith('.json')) continue;
-      const file = path.join(CONFIG.stateDir, name);
+    names = fs.readdirSync(CONFIG.stateDir);
+  } catch (err) {
+    failed(err, CONFIG.stateDir);
+    return;
+  }
+  for (const name of names) {
+    if (!/\.json(\.bad)?$|\.tmp$/.test(name)) continue;
+    const file = path.join(CONFIG.stateDir, name);
+    try {
       if (fs.statSync(file).mtimeMs < cutoff) fs.rmSync(file, { force: true });
+    } catch (err) {
+      if (err.code !== 'ENOENT') failed(err, name);
     }
-  } catch {}
+  }
 }
 
 function sleep(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * Runs `fn` holding the session's lock, or without it after 2 seconds.
+ *
+ * @param {string} lockDir The lock, a directory beside the state file.
+ * @param {(lockNote: string) => void} fn Gets what happened to the lock for
+ *   its log line: '', or `lock-stale` (it broke a lock it judged abandoned)
+ *   and `lock-timeout` (it gave up waiting and runs without the lock).
+ */
 function withLock(lockDir, fn) {
   const deadline = Date.now() + 2000;
   let held = false;
+  let stale = false;
+  let timedOut = false;
   for (;;) {
     try {
       fs.mkdirSync(lockDir);
@@ -1089,27 +1209,46 @@ function withLock(lockDir, fn) {
     } catch {
       // A lock older than a few seconds belongs to a hook that died.
       try {
-        if (Date.now() - fs.statSync(lockDir).mtimeMs > 3000) fs.rmSync(lockDir, { recursive: true, force: true });
-      } catch {}
-      if (Date.now() > deadline) break; // Paint anyway rather than drop the event.
+        if (Date.now() - fs.statSync(lockDir).mtimeMs > 3000) {
+          fs.rmSync(lockDir, { recursive: true, force: true });
+          stale = true;
+        }
+      } catch {
+        // Gone already: its holder let it go.
+      }
+      if (Date.now() > deadline) {
+        timedOut = true; // Paint anyway rather than drop the event.
+        break;
+      }
       sleep(10);
     }
   }
   try {
-    fn();
+    fn([stale && 'lock-stale', timedOut && 'lock-timeout'].filter(Boolean).join(' '));
   } finally {
     // Only this hook's own lock: one that ran without it leaves the holder's alone.
     if (held) fs.rmSync(lockDir, { recursive: true, force: true });
   }
 }
 
-function apply(input, stateFile) {
+function apply(input, stateFile, lockNote) {
   const now = Date.now();
   if (input.hook_event_name === 'PostToolUse' && input.tool_name === 'CronCreate') {
     const r = spawnSync(PAINT_EXE, ['--utc-offset'], { encoding: 'utf8', timeout: 2000, windowsHide: true });
     if (r.status === 0 && /^-?\d+$/.test(r.stdout.trim())) input = { ...input, utc_offset_min: Number(r.stdout.trim()) };
   }
-  const prev = readState(stateFile);
+  const { unreadable, ...prev } = readState(stateFile);
+  const notes = [lockNote];
+  // A state file that couldn't be read may still hold the real state, so this
+  // event paints from the blank state but leaves the file for the next one to
+  // read. A corrupt file is moved aside instead, or the session could never
+  // save again; /glance-fix saves regardless, since clearing is what it's for.
+  let save = !unreadable || input.hook_event_name === 'GlanceReset';
+  if (unreadable === 'parse') {
+    const moved = moveAside(stateFile);
+    notes.push(moved);
+    save ||= moved.endsWith('moved-aside');
+  } else if (unreadable) notes.push(`state-unreadable:${unreadable}`);
   const next = decide(prev, input, now);
 
   const detail = [input.tool_name, input.notification_type, input.source, input.agent_type, input.glance_via && `via:${input.glance_via}`]
@@ -1122,7 +1261,7 @@ function apply(input, stateFile) {
 
   let watch = '';
   if (next) {
-    fs.writeFileSync(stateFile, JSON.stringify({ ...next, updatedAt: now }));
+    if (save) notes.push(saveState(stateFile, { ...next, updatedAt: now }));
     try {
       watch = ensureWatcher(input, stateFile);
     } catch (err) {
@@ -1156,11 +1295,13 @@ function apply(input, stateFile) {
   }
 
   const bgCount = next ? Object.keys(next.background).length : 0;
+  const note = notes.filter(Boolean).join(' ');
   log(
     `${new Date(now).toISOString()} ${sid} ${who} ${input.hook_event_name}` +
       `${detail ? ` (${detail})` : ''} -> ${next ? next.state : 'reset'} [${next ? next.reason : 'session-end'}]` +
       // Against everything the last event saved, so an item that expired shows as removed.
-      ` bg=${bgCount}${backgroundChanges(prev.background, next?.background)} ${written}${watch ? ' ' + watch : ''}`,
+      ` bg=${bgCount}${backgroundChanges(prev.background, next?.background)}` +
+      `${note ? ' ' + note : ''} ${written}${watch ? ' ' + watch : ''}`,
   );
 }
 

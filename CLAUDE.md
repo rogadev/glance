@@ -29,7 +29,7 @@ On the maintainer's machine this folder is also the live install: `CLAUDE_CODE_P
 - `.claude-plugin/`: `plugin.json` (CI's `version` job bumps its version) and `marketplace.json` (what `/plugin install glance --marketplace rogadev/glance` reads).
 - `.github/workflows/`: `ci.yml` (tests on three systems, plugin checks, `paint.exe` check, the dev-only-into-main guard, the `version` job, and the `ci ok` check the branch rules require) and `release.yml` (tags and publishes the release when a version reaches `main`). `.github/scripts/release.mjs`: the version and changelog rules both run (tests: `test/release.test.mjs`). `.github/scripts/preview.mjs`: builds the README's pictures, `.github/preview.svg` and `.github/preview-six.svg` (Windows desktops with four and six sessions) and `.github/states.svg` (one window per state above its legend entry), with the tints from `CONFIG`; rerun it after changing a color.
 - Colors: `~/.claude/glance.json` (written by `/glance-color`, read into `CONFIG` on every run; the defaults stay in `CONFIG`).
-- State and log: `~/.claude/state/glance/` (`<session_id>.json`, `<session_id>.watch` with the watcher pid, `fix-<session_id>.json` from `/glance-fix`, `events.log`).
+- State and log: `~/.claude/state/glance/` (`<session_id>.json`, written through a `<session_id>.json.<pid>.tmp` file and renamed into place; `<session_id>.json.bad`, a state file moved aside because it didn't hold JSON; `<session_id>.watch` with the watcher pid; `fix-<session_id>.json` from `/glance-fix`; `events.log`).
 
 ## History
 
