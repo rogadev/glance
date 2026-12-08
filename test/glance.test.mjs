@@ -12,7 +12,9 @@ import {
   normalizeColor,
   osc,
   parseColors,
+  readState,
   recheckAt,
+  saveState,
   stateLine,
   CONFIG,
   WORKING,
@@ -991,4 +993,95 @@ test('colorRequest reads show, set, and reset, and explains anything else', () =
   assert.match(colorRequest('busy #000000').error, /no "busy" color/);
   assert.match(colorRequest('standby').error, /give one color/);
   assert.match(colorRequest('standby purple').error, /isn't a hex color/);
+});
+
+const fsError = (code) => Object.assign(new Error(code), { code });
+
+// A stand-in for fs whose readFileSync gives each answer in turn, then keeps
+// giving the last one: an Error is thrown, anything else is returned.
+function readsIo(...answers) {
+  return {
+    reads: 0,
+    readFileSync() {
+      const answer = answers[Math.min(this.reads++, answers.length - 1)];
+      if (answer instanceof Error) throw answer;
+      return answer;
+    },
+  };
+}
+
+test('readState retries a read that fails for a moment, and returns the state it then reads', () => {
+  const saved = { state: WORKING, reason: 'prompt', background: { a1: { kind: 'agent', at: T } } };
+  const io = readsIo(fsError('EBUSY'), fsError('EBUSY'), JSON.stringify(saved));
+  const state = readState('s.json', io);
+  assert.deepEqual(state, saved);
+  assert.equal('unreadable' in state, false);
+  assert.equal(io.reads, 3);
+});
+
+test('readState gives up after five failed reads and marks the blank state unreadable', () => {
+  const io = readsIo(fsError('EBUSY'));
+  assert.deepEqual(readState('s.json', io), { ...emptyState(), unreadable: 'EBUSY' });
+  assert.equal(io.reads, 5);
+});
+
+test("readState treats a missing file as a new session's blank state, with no retry", () => {
+  const io = readsIo(fsError('ENOENT'));
+  const state = readState('s.json', io);
+  assert.deepEqual(state, emptyState());
+  assert.equal('unreadable' in state, false);
+  assert.equal(io.reads, 1);
+});
+
+test('readState marks a file that never holds a JSON object as unreadable: parse', () => {
+  for (const text of ['{"state":"work', '', 'null', '[1]']) {
+    assert.deepEqual(readState('s.json', readsIo(text)), { ...emptyState(), unreadable: 'parse' }, JSON.stringify(text));
+  }
+});
+
+// A stand-in for fs that records every call, with renameSync failing `fails` times first.
+function writesIo(fails, code = 'EPERM') {
+  return {
+    /** @type {string[][]} */
+    calls: [],
+    renames: 0,
+    writeFileSync(file, text) {
+      this.calls.push(['write', file, text]);
+    },
+    renameSync(from, to) {
+      this.calls.push(['rename', from, to]);
+      if (this.renames++ < fails) throw fsError(code);
+    },
+    rmSync(file) {
+      this.calls.push(['rm', file]);
+    },
+  };
+}
+
+test('saveState writes a temp file and renames it over the state file', () => {
+  const io = writesIo(0);
+  const data = { state: WORKING, reason: 'prompt', background: {}, updatedAt: T };
+  assert.equal(saveState('s.json', data, io), '');
+  const [[op, tmp, text], rename, ...rest] = io.calls;
+  assert.equal(op, 'write');
+  assert.match(tmp, /^s\.json\.\d+\.tmp$/);
+  assert.deepEqual(JSON.parse(text), data);
+  assert.deepEqual(rename, ['rename', tmp, 's.json']);
+  assert.deepEqual(rest, []);
+});
+
+test('saveState retries a rename that fails for a moment', () => {
+  const io = writesIo(2);
+  assert.equal(saveState('s.json', emptyState(), io), '');
+  assert.equal(io.renames, 3);
+  assert.equal(io.calls.some(([op]) => op === 'rm'), false);
+});
+
+test('saveState gives up after five failed renames, removes its temp file, and says why', () => {
+  const io = writesIo(Infinity);
+  assert.equal(saveState('s.json', emptyState(), io), 'state-write-failed:EPERM');
+  assert.equal(io.renames, 5);
+  const tmp = io.calls[0][1];
+  assert.deepEqual(io.calls.at(-1), ['rm', tmp]);
+  assert.equal(io.calls.some(([op, file]) => op !== 'rename' && file === 's.json'), false);
 });

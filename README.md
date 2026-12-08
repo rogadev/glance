@@ -111,9 +111,15 @@ The glance mod (`hooks/register.tsx`) hands each event glance decides on to `gla
 Each run of `glance.mjs`:
 
 1. Reads the event JSON from stdin.
-2. Under a per-session lock, loads `~/.claude/state/glance/<session_id>.json`, runs the pure `decide()` function, and saves the result.
+2. Under a per-session lock, loads `~/.claude/state/glance/<session_id>.json`, runs the pure `decide()` function, and saves the result. It saves by writing a temp file and renaming it into place, so another hook never reads half a file.
 3. Runs `paint.exe`, which writes `OSC 11;<color>` (working or standby) or `OSC 111` (reset to the profile background, needs you) to the pane.
-4. Appends one line to `~/.claude/state/glance/events.log` (rotates at 1 MB, keeping three older files, `events.log.1` to `events.log.3`). After `bg=<count>`, a line names any background items the event added or removed, for example `bg=1 (+shell b1, -agent a2)`. A line ending `ok` means `paint.exe` exited 0; otherwise it ends `paint-failed:<reason>` or `paint-skipped:<reason>`.
+4. Appends one line to `~/.claude/state/glance/events.log` (rotates at 1 MB, keeping three older files, `events.log.1` to `events.log.3`). After `bg=<count>`, a line names any background items the event added or removed, for example `bg=1 (+shell b1, -agent a2)`. Then come any of these, when they happened:
+   - `lock-stale`: the hook broke a lock older than 3 seconds, judging its holder dead.
+   - `lock-timeout`: the hook waited 2 seconds for the lock and ran without it.
+   - `state-unreadable:<code>`: the state file was there but couldn't be read after five tries, so the event ran from the blank state. `parse` means it doesn't hold JSON; ` moved-aside` after it means glance renamed it to `<session_id>.json.bad`, and ` move-failed:<code>` that the rename failed, so the event saved nothing.
+   - `state-write-failed:<code>`: the state couldn't be saved.
+
+   A line ending `ok` means `paint.exe` exited 0; otherwise it ends `paint-failed:<reason>` or `paint-skipped:<reason>`. For example: `-> attention [stop] bg=0 state-unreadable:EBUSY ok`.
 
 Claude Code starts hooks with their own hidden console, so writing to it reaches nothing. `paint.exe` (built from `paint.cs` by `build.ps1`) walks up to the nearest `claude.exe` ancestor, attaches to that process's console (the visible pane), and writes there. A run takes about 80 ms: about 40 for Node and about 40 for `paint.exe`.
 
@@ -155,8 +161,9 @@ Events from inside a subagent never cover up a question the main thread is waiti
 - Scheduled runs count only when due within an hour (`SCHEDULE_HORIZON_MS` in `schedule.mjs`), so a job set for tomorrow morning doesn't keep the pane tinted overnight; a `Tick` tints the pane as the run comes within the hour. A run that's later than its allowance (2 minutes, or up to half the period plus 2 minutes for a recurring cron) counts as missed: a recurring cron moves on, anything else ends.
 - (With `CONFIG.titleWatcher` on.) The title watcher clears a working pane that is really idle (Esc, or any other missed end of turn) within about 3 seconds.
 - `idle_prompt` (Claude waiting 60+ seconds) forces needs-you when no subagents are live.
-- A lock left behind by a dead hook is broken after 3 seconds; after 2 seconds of waiting the hook paints anyway rather than drop the event.
-- State files untouched for 7 days are pruned on the next `SessionStart`.
+- A lock left behind by a dead hook is broken after 3 seconds; after 2 seconds of waiting the hook paints anyway rather than drop the event. The log line says when either happens.
+- A state file glance can't read (another process holding it, for example) never loses the background work it tracks: the event paints from the blank state, so a `Stop` still falls back to needs you, but saves nothing over the file, and the next event reads it intact. Only `/glance-fix` saves over it, since clearing the pane is what it's for. A file that doesn't hold JSON is moved aside to `<session_id>.json.bad`, and the session starts fresh.
+- State files untouched for 7 days are pruned on the next `SessionStart`, with any `.json.bad` or leftover `.tmp` file that old.
 
 ## Things verified by experiment (2026-11-07, Claude Code 2.1.319, unless an entry gives its own date)
 

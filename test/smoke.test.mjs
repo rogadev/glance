@@ -159,6 +159,95 @@ test('a hook that gives up waiting for the lock leaves the lock to its holder', 
   // The event still landed, and the holder's lock is still there.
   assert.equal(JSON.parse(fs.readFileSync(path.join(state, `${sid}.json`), 'utf8')).state, 'working');
   assert.equal(fs.existsSync(lock), true);
+  assert.match(lastLog(state), /UserPromptSubmit -> working \[prompt\] bg=0 lock-timeout paint-skipped:disabled$/);
+});
+
+test('a hook that breaks a lock left by a dead hook logs it', (t) => {
+  const { dir, state } = home();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sid = 'smoke-14';
+  fs.mkdirSync(state, { recursive: true });
+  const lock = path.join(state, `${sid}.json.lock`);
+  fs.mkdirSync(lock);
+  const old = new Date(Date.now() - 10_000);
+  fs.utimesSync(lock, old, old);
+  hook(dir, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: 'hi' });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(state, `${sid}.json`), 'utf8')).state, 'working');
+  // It took the lock itself after breaking the old one, and let it go.
+  assert.equal(fs.existsSync(lock), false);
+  const line = lastLog(state);
+  assert.match(line, /UserPromptSubmit -> working \[prompt\] bg=0 lock-stale paint-skipped:disabled$/);
+  assert.doesNotMatch(line, /lock-timeout/);
+});
+
+test('a state file that holds bad JSON is moved aside, and the event saves a fresh one', (t) => {
+  const { dir, state } = home();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sid = 'smoke-15';
+  fs.mkdirSync(state, { recursive: true });
+  const file = path.join(state, `${sid}.json`);
+  fs.writeFileSync(file, '{"state":"work');
+  hook(dir, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: 'hi' });
+  assert.equal(fs.readFileSync(`${file}.bad`, 'utf8'), '{"state":"work');
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).state, 'working');
+  assert.match(lastLog(state), /UserPromptSubmit -> working \[prompt\] bg=0 state-unreadable:parse moved-aside paint-skipped:disabled$/);
+  assert.deepEqual(fs.readdirSync(state).filter((n) => n.endsWith('.tmp')), []);
+});
+
+test("a state file with bad JSON that can't be moved aside is left as it is, and the event saves nothing", (t) => {
+  const { dir, state } = home();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sid = 'smoke-19';
+  const file = path.join(state, `${sid}.json`);
+  // A directory with a file in it where the .bad file goes makes the rename fail on every system.
+  fs.mkdirSync(path.join(`${file}.bad`, 'kept'), { recursive: true });
+  fs.writeFileSync(file, '{"state":"work');
+  hook(dir, { hook_event_name: 'UserPromptSubmit', session_id: sid, prompt: 'hi' });
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"state":"work');
+  const line = lastLog(state);
+  assert.match(line, /UserPromptSubmit -> working \[prompt\] bg=0 state-unreadable:parse move-failed:\S+ paint-skipped:disabled$/);
+  assert.doesNotMatch(line, /state-write-failed/);
+});
+
+test("a Stop that can't read the state file paints from the blank state and saves nothing over it", (t) => {
+  const { dir, state } = home();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sid = 'smoke-16';
+  const file = path.join(state, `${sid}.json`);
+  // A directory where the state file goes reads as EISDIR on every system.
+  fs.mkdirSync(path.join(file, 'kept'), { recursive: true });
+  hook(dir, { hook_event_name: 'Stop', session_id: sid });
+  assert.equal(fs.statSync(file).isDirectory(), true);
+  assert.deepEqual(fs.readdirSync(file), ['kept']);
+  const line = lastLog(state);
+  assert.match(line, / smoke-16 main Stop -> attention \[stop\] bg=0 state-unreadable:EISDIR paint-skipped:disabled$/);
+  assert.doesNotMatch(line, /state-write-failed/);
+  assert.deepEqual(fs.readdirSync(state).filter((n) => n.endsWith('.tmp')), []);
+});
+
+test("/glance-fix saves its reset even over a state file it can't read", (t) => {
+  const { dir, state } = home();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const sid = 'smoke-17';
+  fs.mkdirSync(path.join(state, `${sid}.json`), { recursive: true });
+  const r = hook(dir, { hook_event_name: 'GlanceReset', session_id: sid, live_agents: [] });
+  assert.equal(JSON.parse(r.stdout.trim()).was, 'attention [init]');
+  // The save was attempted: renaming a file over a directory fails, and says so.
+  assert.match(lastLog(state), / smoke-17 main GlanceReset -> attention \[reset\] bg=0 state-unreadable:EISDIR state-write-failed:\S+ paint-skipped:disabled$/);
+  assert.deepEqual(fs.readdirSync(state).filter((n) => n.endsWith('.tmp')), []);
+});
+
+test('SessionStart prunes week-old moved-aside and temp files, and keeps newer ones', (t) => {
+  const { dir, state } = home();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(state, { recursive: true });
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  const names = ['gone.json.bad', 'gone.json.4242.tmp', 'gone.json', 'fresh.json.bad', 'fresh.json.4242.tmp'];
+  for (const name of names) fs.writeFileSync(path.join(state, name), '{}');
+  for (const name of names.filter((n) => n.startsWith('gone'))) fs.utimesSync(path.join(state, name), old, old);
+  hook(dir, { hook_event_name: 'SessionStart', session_id: 'smoke-18', source: 'startup' });
+  const left = fs.readdirSync(state);
+  for (const name of names) assert.equal(left.includes(name), name.startsWith('fresh'), name);
 });
 
 test('a snapshot gives a scheduled wakeup the minutes until it is due', (t) => {
