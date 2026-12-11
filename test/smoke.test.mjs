@@ -408,6 +408,10 @@ test('GlanceCheck reports what it found and leaves the session state alone', (t)
   assert.equal(typeof report.terminal.name, 'string');
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.match(lastLog(state), / smoke-5 main GlanceCheck -> working \[prompt\] flash:paint-skipped:disabled /);
+  // GLANCE_NO_PAINT skips the console-host probe too, so the report is the same in or out of a Claude pane.
+  assert.equal(report.host, null);
+  if (process.platform === 'win32') assert.match(lastLog(state), / host-probe-skipped:disabled$/);
+  else assert.doesNotMatch(lastLog(state), /host/);
 });
 
 test('UiIdle waits out the confirm window itself, then clears a pane no hook has touched since', (t) => {

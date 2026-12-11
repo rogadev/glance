@@ -96,6 +96,8 @@ jobs:
           }
           Expect 2 @('--bogus')
           Expect 3 @('111')        # no claude.exe ancestor on a CI runner
+          Expect 3 @('--host')
+          Expect 2 @('--host', 'abc')
           Expect 0 @('--utc-offset')
 
   version:

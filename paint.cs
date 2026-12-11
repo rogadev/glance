@@ -7,6 +7,12 @@
 //                                        for example "11;#1F2D3D" or "111".
 //   paint.exe --pid                      Print the nearest claude.exe ancestor's pid.
 //   paint.exe --title <claude-pid>       Print that pane's title (diagnostic).
+//   paint.exe --host [claude-pid]        Print "<console window class> <owner process>"
+//                                        for the pane's console, for example
+//                                        "PseudoConsoleWindow WindowsTerminal" or
+//                                        "ConsoleWindowClass conhost"; "none -" when
+//                                        the console has no window. /glance-check
+//                                        uses it to name the terminal.
 //   paint.exe --utc-offset               Print the local UTC offset in minutes.
 //   paint.exe --source-hash              Print the SHA-256 of the paint.cs this was
 //                                        built from (LF line endings); CI checks it.
@@ -53,6 +59,10 @@ static class Paint
     [DllImport("kernel32.dll")] static extern bool AttachConsole(uint pid);
     [DllImport("kernel32.dll")] static extern bool SetConsoleCtrlHandler(CtrlHandler handler, bool add);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern uint GetConsoleTitleW(StringBuilder buf, uint size);
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder buf, int size);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -64,6 +74,7 @@ static class Paint
     const uint GENERIC_READ = 0x80000000, GENERIC_WRITE = 0x40000000;
     const uint FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, OPEN_EXISTING = 3;
     const uint SYNCHRONIZE = 0x00100000, WAIT_TIMEOUT = 0x102;
+    const uint GA_ROOTOWNER = 3;
     const char IdleGlyph = '✳';
     const int PollMs = 750, IdleConfirmMs = 2500, ReportEveryMs = 5000, MissingStateMs = 15000;
     static readonly IntPtr INVALID = new IntPtr(-1);
@@ -89,6 +100,56 @@ static class Paint
             string n;
             if (name.TryGetValue(pid, out n) && string.Equals(n, "claude.exe", StringComparison.OrdinalIgnoreCase)) return pid;
         }
+        return 0;
+    }
+
+    // A process's exe name without ".exe", or "?" when it can't be found.
+    static string ProcessName(uint pid)
+    {
+        IntPtr snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snap == INVALID) return "?";
+        string found = "?";
+        var e = new PROCESSENTRY32 { dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32)) };
+        for (bool ok = Process32FirstW(snap, ref e); ok; ok = Process32NextW(snap, ref e))
+            if (e.th32ProcessID == pid) { found = e.szExeFile; break; }
+        CloseHandle(snap);
+        if (found.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) found = found.Substring(0, found.Length - 4);
+        return found;
+    }
+
+    // One word for the --host line, which glance.mjs splits on the space.
+    static string Word(string s)
+    {
+        s = s.Trim().Replace(' ', '_');
+        return s.Length == 0 ? "?" : s;
+    }
+
+    // Which window hosts the pane's console. Under Windows Terminal (or another
+    // ConPTY host) the console window is a hidden PseudoConsoleWindow whose root
+    // owner is the terminal's own window; the legacy console is a visible
+    // ConsoleWindowClass window of conhost.exe.
+    static int Host(uint claude)
+    {
+        if (claude == 0) claude = FindClaudeAncestor();
+        if (claude == 0) return 3;
+        FreeConsole();
+        if (!AttachConsole(claude)) return 4;
+        IntPtr h = GetConsoleWindow();
+        string line;
+        if (h == IntPtr.Zero) line = "none -";
+        else
+        {
+            var cls = new StringBuilder(256);
+            GetClassNameW(h, cls, cls.Capacity);
+            IntPtr root = GetAncestor(h, GA_ROOTOWNER);
+            uint owner;
+            GetWindowThreadProcessId(root != IntPtr.Zero && root != h ? root : h, out owner);
+            line = Word(cls.ToString()) + " " + Word(ProcessName(owner));
+        }
+        FreeConsole();
+        var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false));
+        stdout.Write(line);
+        stdout.Flush();
         return 0;
     }
 
@@ -224,6 +285,12 @@ static class Paint
             stdout.Write(sb.ToString());
             stdout.Flush();
             return 0;
+        }
+        if (args.Length >= 1 && args.Length <= 2 && args[0] == "--host")
+        {
+            uint claude = 0;
+            if (args.Length == 2 && !uint.TryParse(args[1], out claude)) return 2;
+            return Host(claude);
         }
         if (args.Length == 6 && args[0] == "--watch" && uint.TryParse(args[1], out pid))
             return Watch(pid, args[2], args[3], args[4], args[5]);

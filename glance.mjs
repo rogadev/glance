@@ -658,15 +658,62 @@ const TERMINALS = [
  * Names the terminal from the environment Claude Code (and so each hook)
  * inherits from it. Pure, for the tests.
  *
+ * On Windows, when no variable names the terminal, the console's host decides.
+ * Windows Terminal sets WT_SESSION only for the tabs it starts itself; a session
+ * it receives as the default terminal (from a launcher, shortcut, or script) has
+ * no variable at all, but its console window is a PseudoConsoleWindow owned by
+ * WindowsTerminal.exe.
+ *
  * @param {Record<string, string | undefined>} env For example process.env.
  * @param {string} [platform] process.platform, or another for the tests.
+ * @param {{windowClass: string, owner: string} | null} [host] The console
+ *   window's class and its owner process (no .exe), from paint.exe --host.
  * @returns {{name: string, support: string}} support is 'confirmed',
  *   'expected', or 'unknown'.
  */
-export function detectTerminal(env, platform = process.platform) {
+export function detectTerminal(env, platform = process.platform, host = null) {
   for (const [name, test, support] of TERMINALS) if (test(env)) return { name, support };
-  if (platform === 'win32' && !env.TERM_PROGRAM) return { name: 'Windows console (conhost)', support: 'unknown' };
+  if (platform === 'win32' && !env.TERM_PROGRAM) {
+    if (host && host.owner.toLowerCase() === 'windowsterminal') return { name: 'Windows Terminal', support: 'confirmed' };
+    if (host && host.windowClass === 'PseudoConsoleWindow') return { name: `${host.owner} (pseudo console)`, support: 'unknown' };
+    return { name: 'Windows console (conhost)', support: 'unknown' };
+  }
   return { name: env.TERM_PROGRAM || env.TERM || 'unknown', support: 'unknown' };
+}
+
+/**
+ * Reads what paint.exe --host answered. Pure, for the tests.
+ *
+ * @param {{status?: number | null, stdout?: string, error?: {code?: string, message?: string}}} r
+ *   spawnSync's result.
+ * @returns {{host: {windowClass: string, owner: string} | null, note: string}}
+ *   The host, or null when there is none or the probe failed, and the note for
+ *   the check's log line.
+ */
+export function hostFromProbe(r) {
+  if (r.error) {
+    const why = r.error.code === 'ETIMEDOUT' ? 'timeout' : r.error.code || r.error.message;
+    return { host: null, note: `host-probe-failed:${why}` };
+  }
+  if (r.status !== 0) return { host: null, note: `host-probe-failed:${PAINT_ERRORS[r.status] || r.status}` };
+  const out = String(r.stdout || '').trim();
+  // The console has no window: an answer, not a failure.
+  if (out === 'none -') return { host: null, note: 'host:none' };
+  const words = out.split(' ');
+  if (words.length !== 2 || !words[0] || !words[1]) return { host: null, note: 'host-probe-failed:unparsed' };
+  return { host: { windowClass: words[0], owner: words[1] }, note: `host:${out}` };
+}
+
+/**
+ * Asks paint.exe which window hosts Claude's console. Windows only, and only
+ * for /glance-check: it costs a process start, so no ordinary hook runs it.
+ */
+function probeHost() {
+  if (process.platform !== 'win32') return { host: null, note: '' };
+  // Tests set GLANCE_NO_PAINT; skipping keeps their report the same in or out of a Claude pane.
+  if (process.env.GLANCE_NO_PAINT) return { host: null, note: 'host-probe-skipped:disabled' };
+  const args = process.env.GLANCE_CLAUDE_PID ? ['--host', process.env.GLANCE_CLAUDE_PID] : ['--host'];
+  return hostFromProbe(spawnSync(PAINT_EXE, args, { encoding: 'utf8', timeout: 2000, windowsHide: true }));
 }
 
 /**
@@ -772,12 +819,14 @@ function check(input, stateFile) {
     ({ note, state } = readForReport(stateFile, lockNote));
     restore = paint(osc(state.state));
   });
+  const probe = probeHost();
   const report = {
     version: glanceVersion(),
     platform: `${process.platform} ${process.arch}`,
     node: process.version,
     surface: input.surface || 'unknown',
-    terminal: detectTerminal(process.env),
+    terminal: detectTerminal(process.env, process.platform, probe.host),
+    host: probe.host ? `${probe.host.windowClass} ${probe.host.owner}` : null,
     painter: process.platform === 'win32' ? 'paint.exe' : 'tty',
     flash,
     restore,
@@ -787,7 +836,7 @@ function check(input, stateFile) {
   };
   log(
     `${new Date().toISOString()} ${String(input.session_id || '').slice(0, 8)} main GlanceCheck -> ${report.state}` +
-      `${note ? ' ' + note : ''} flash:${flash} restore:${restore} terminal:${report.terminal.name}`,
+      `${note ? ' ' + note : ''} flash:${flash} restore:${restore} terminal:${report.terminal.name}${probe.note ? ' ' + probe.note : ''}`,
   );
   // The state line first, as apply() prints it, so the mod's band stays current.
   if (input.glance_via === 'mod') process.stdout.write(stateLine(state, Date.now()) + '\n');

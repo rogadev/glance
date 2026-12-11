@@ -9,6 +9,7 @@ import {
   diagnoseReset,
   emptyState,
   endedTaskIds,
+  hostFromProbe,
   normalizeColor,
   osc,
   parseColors,
@@ -607,6 +608,50 @@ test('detectTerminal falls back to what the environment names, then to unknown',
   assert.deepEqual(detectTerminal({ TERM: 'xterm-256color' }, 'linux'), { name: 'xterm-256color', support: 'unknown' });
   assert.deepEqual(detectTerminal({ TERM_PROGRAM: 'Hyper' }, 'darwin'), { name: 'Hyper', support: 'unknown' });
   assert.deepEqual(detectTerminal({}, 'win32'), { name: 'Windows console (conhost)', support: 'unknown' });
+});
+
+test('detectTerminal names Windows Terminal from the console host when the environment has no WT_SESSION', () => {
+  // Default terminal handoff: Windows Terminal hosts the session but sets no variable.
+  const wt = { windowClass: 'PseudoConsoleWindow', owner: 'WindowsTerminal' };
+  assert.deepEqual(detectTerminal({}, 'win32', wt), { name: 'Windows Terminal', support: 'confirmed' });
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'windowsterminal' }), {
+    name: 'Windows Terminal',
+    support: 'confirmed',
+  });
+});
+
+test('detectTerminal lets the environment win over the console host', () => {
+  assert.equal(detectTerminal({ TERM_PROGRAM: 'vscode' }, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'Code' }).name, 'VS Code');
+  assert.deepEqual(detectTerminal({ TERM_PROGRAM: 'Hyper' }, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'WindowsTerminal' }), {
+    name: 'Hyper',
+    support: 'unknown',
+  });
+});
+
+test('detectTerminal never confirms a console host it does not know', () => {
+  const conhost = { name: 'Windows console (conhost)', support: 'unknown' };
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'Foo' }), {
+    name: 'Foo (pseudo console)',
+    support: 'unknown',
+  });
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'ConsoleWindowClass', owner: 'conhost' }), conhost);
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'Other', owner: 'x' }), conhost);
+  assert.deepEqual(detectTerminal({}, 'win32', null), conhost);
+});
+
+test('hostFromProbe reads the paint.exe --host answer and names every failure', () => {
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: 'PseudoConsoleWindow WindowsTerminal\r\n' }), {
+    host: { windowClass: 'PseudoConsoleWindow', owner: 'WindowsTerminal' },
+    note: 'host:PseudoConsoleWindow WindowsTerminal',
+  });
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: 'none -' }), { host: null, note: 'host:none' });
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: 'one two three' }), { host: null, note: 'host-probe-failed:unparsed' });
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: '' }), { host: null, note: 'host-probe-failed:unparsed' });
+  assert.deepEqual(hostFromProbe({ status: 3 }), { host: null, note: 'host-probe-failed:no-claude-ancestor' });
+  assert.deepEqual(hostFromProbe({ status: 9 }), { host: null, note: 'host-probe-failed:9' });
+  assert.deepEqual(hostFromProbe({ error: { code: 'ETIMEDOUT' } }), { host: null, note: 'host-probe-failed:timeout' });
+  assert.deepEqual(hostFromProbe({ error: { code: 'ENOENT' } }), { host: null, note: 'host-probe-failed:ENOENT' });
+  assert.deepEqual(hostFromProbe({ error: { message: 'boom' } }), { host: null, note: 'host-probe-failed:boom' });
 });
 
 test('a manual /compact ends once, though PostCompact and SessionStart (compact) both arrive', () => {

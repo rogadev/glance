@@ -54,7 +54,7 @@ glance paints the terminal window Claude Code runs in, so what matters is the wi
 
 | Where | Status |
 |---|---|
-| Windows Terminal (Windows 10 and 11) | Confirmed |
+| Windows Terminal (Windows 10 and 11), including sessions it opens as the default terminal (from a launcher, shortcut, or script) | Confirmed |
 | macOS and Linux: iTerm2, Ghostty, kitty, WezTerm, Alacritty, Konsole, GNOME Terminal and other VTE terminals | Expected: they document both color codes, and CI proves glance sends the codes to a real pseudo-terminal on macOS and Linux. Not yet confirmed on screen |
 | VS Code's terminal | Expected (its terminal supports both codes); not yet confirmed |
 | macOS Terminal | Unknown: it may not support the reset code, so the tint may not clear |
@@ -80,7 +80,7 @@ glance saves your colors in `~/.claude/glance.json`, which you can also edit by 
 
 ## Check it works: `/glance-check`
 
-Type `/glance-check` in a session. glance shows the working color for 1.5 seconds, then puts the pane back, and prints a report: the terminal it detected and what's known about it, whether painting succeeded, the current state, and your glance, Node, and system versions. If the painting succeeded but you didn't see the color change, your terminal ignores the codes; the report is what an issue needs. It changes no state.
+Type `/glance-check` in a session. glance shows the working color for 1.5 seconds, then puts the pane back, and prints a report: the terminal it detected and what's known about it, whether painting succeeded, the current state, and your glance, Node, and system versions. On Windows, when no environment variable names the terminal, it asks the console which window hosts it, so a session Windows Terminal opened as the default terminal is still named Windows Terminal. If the painting succeeded but you didn't see the color change, your terminal ignores the codes; the report is what an issue needs. It changes no state.
 
 ## Fix a stuck tint: `/glance-fix`
 
@@ -204,6 +204,7 @@ Events from inside a subagent never cover up a question the main thread is waiti
 - (2026-11-09, 2.1.321) A monitor Claude starts with the Monitor tool reports `tool_response` `{ taskId, timeoutMs, persistent }` on its `PostToolUse`. A session with a monitor it never started (most likely a plugin's) listed it in `background_tasks` at every `Stop`, so before glance stopped adopting those for standby, four finished turns in one session stayed purple until `/glance-fix`; a `pnpm dev:start` dev server did the same after Claude handed back.
 - (2026-11-23, 2.1.330) A background `pwsh -NoProfile -File compare-pillow.ps1`, a batch job Claude said it would come back to when it finished, showed needs you for the eight minutes it ran: it wasn't a wait shape, so it didn't hold standby. Jobs that run to completion now count.
 - (2026-11-23, 2.1.330) In every transcript changed from 2026-11-15 to 2026-11-22 (106 transcripts, 143 background shells), 20 background shells that weren't wait shapes were still running when the turn ended, then completed and woke Claude: test, lint, and build runs, for 0 to 567 seconds each (median about 2 minutes, about 46 minutes in all) on needs you. 15 of the 20 read their own `$?`; of the 71 shells that never reported an end (dev servers, API servers, and file watchers among them), none that read `$?` was a server. Of the other 5, three piped into `tail -N` and two were test runs (`vitest --run`, a `test:*` script). Issue #22 has the commands, which `test/glance.test.mjs` checks.
+- (2026-12-11, 2.1.345) A session that Windows Terminal receives through default terminal handoff (a launcher started `powershell.exe -Command "...; claude ..."`, and Windows Terminal is the system's default terminal app) has no `WT_SESSION`, `WT_PROFILE_ID`, or `TERM_PROGRAM`, yet paints normally: a screen capture showed its pane at exactly `CONFIG.workingColor` while it worked. Attached to its `claude.exe` console, `GetConsoleWindow()` returns a `PseudoConsoleWindow` whose root owner is a `CASCADIA_HOSTING_WINDOW_CLASS` window of `WindowsTerminal.exe`. The legacy console's window is a visible `ConsoleWindowClass` window of `conhost.exe`. Walking `claude.exe`'s parent processes never reaches `WindowsTerminal.exe` after a handoff, so `/glance-check` asks the console window instead (`paint.exe --host`).
 
 ## Open questions
 
