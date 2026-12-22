@@ -88,6 +88,21 @@ test('a tool call reaches glance.mjs as PreToolUse, with the subagent id when th
   ])
 })
 
+test('a prompt waiting on you reaches glance.mjs when it opens and when it is answered', async ($, on) => {
+  const runs: any[] = []
+  engine(on, runs)
+  on('session.state', (_, e) => ({ status: e.status }))
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await $.session.state({ status: 'busy' })
+  await $.session.state({ status: 'idle' })
+  await $.session.state({ status: 'busy' })
+  const base = { hook_event_name: 'SessionState', session_id: 'sess-1', glance_via: 'mod' }
+  expect(runs.map(stdinOf)).toEqual([
+    { ...base, status: 'waiting', waiting_for: 'permission prompt' },
+    { ...base, status: 'busy' },
+  ])
+})
+
 test('/glance-fix sends GlanceReset with only the running agents and reports the result', async ($, on) => {
   const runs: any[] = []
   const out = { was: 'working [background-running]', dropped: ['shell b1'], kept: ['agent a1'], paint: 'ok' }

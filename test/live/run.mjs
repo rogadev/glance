@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -27,7 +27,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Each step is [what, ...args]. 'say' types a prompt and presses Enter; 'type'
 // and 'key' type without Enter; 'pause' waits. 'until' and 'expect' both wait
 // for a log line and fail the scenario if none shows up in time: 'until' marks
-// a step the scenario needs to go on, 'expect' the thing it checks.
+// a step the scenario needs to go on, 'expect' the thing it checks. 'never'
+// watches for the given time and fails if a matching line does show up.
+// 'message' has a second, throwaway session send this one a message; it runs in
+// bypass mode with SendMessage as its only tool, because a sender in another
+// permission mode is what makes Claude Code hold the message for approval.
+// `args` are extra arguments for the session under test.
 const SCENARIOS = {
   'esc-turn': {
     about: 'Esc during a normal turn turns the pane back to needs-you',
@@ -67,6 +72,20 @@ const SCENARIOS = {
       ['expect', /UserPromptSubmit .*-> working/, 30_000],
     ],
   },
+  'held-message': {
+    about: 'a message from another session held for approval shows needs-you until answered, though the turn goes on',
+    args: ['--permission-mode', 'default', '--model', 'haiku', '--allowedTools', 'Bash(sleep:*)'],
+    steps: [
+      ['say', 'Run the Bash command "sleep 4" twelve separate times, in the foreground, one call after another. Then say done.'],
+      ['until', /PreToolUse \(Bash .*-> working/, 30_000],
+      ['message', 'Test message, no action needed.'],
+      ['expect', /SessionState \(waiting permission prompt .*-> attention \[waiting\]/, 30_000],
+      ['until', /PreToolUse \(Bash .*-> attention/, 15_000],
+      ['never', /-> (working|standby)/, 6000],
+      ['key', '{ENTER}'],
+      ['expect', /SessionState \(busy .*-> working/, 10_000],
+    ],
+  },
   'bash-mode': {
     about: 'a bash-mode command (! sleep 20), which sends no hook, shows working, then needs-you',
     steps: [
@@ -86,13 +105,30 @@ function build() {
   return exe;
 }
 
+/**
+ * A clean environment: a Claude Code session started from inside another
+ * inherits markers (CLAUDECODE, CLAUDE_CODE_*) that change its behaviour.
+ */
+function cleanEnv() {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CLAUDE(CODE|_CODE_)/.test(k)));
+}
+
+/** The session's display name, which another session's SendMessage finds it by. */
+const nameOf = (sessionId) => `glance-live-${sessionId.slice(0, 8)}`;
+
+/** Has a throwaway `claude -p` session send the session under test a message. */
+function sendMessage(cwd, sessionId, text) {
+  const prompt = `Use SendMessage once, to "${nameOf(sessionId)}", with the message "${text}" Then stop.`;
+  const args = ['-p', prompt, '--model', 'haiku', '--permission-mode', 'bypassPermissions', '--tools=SendMessage', '--no-session-persistence'];
+  const child = spawn('claude.exe', args, { cwd, env: cleanEnv(), stdio: 'ignore', windowsHide: true });
+  child.on('error', (err) => console.log(`   (the sender did not start: ${err.message})`));
+}
+
 /** Starts claude in a new minimized console and returns its pid. */
-function start(cwd, sessionId) {
-  // A clean environment: a Claude Code session started from inside another
-  // inherits markers (CLAUDECODE, CLAUDE_CODE_*) that change its behaviour.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^CLAUDE(CODE|_CODE_)/.test(k)));
-  const ps = `(Start-Process claude.exe -ArgumentList '--session-id','${sessionId}' -WorkingDirectory '${cwd}' -WindowStyle Minimized -PassThru).Id`;
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8', env });
+function start(cwd, sessionId, args = []) {
+  const list = ['--session-id', sessionId, '--name', nameOf(sessionId), ...args].map((a) => `'${a}'`).join(',');
+  const ps = `(Start-Process claude.exe -ArgumentList ${list} -WorkingDirectory '${cwd}' -WindowStyle Minimized -PassThru).Id`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8', env: cleanEnv() });
   const pid = Number(r.stdout.trim());
   if (!pid) throw new Error(`claude did not start: ${r.stderr}`);
   return pid;
@@ -108,7 +144,7 @@ function linesFor(sessionId) {
 }
 
 async function runScenario(name, exe) {
-  const { about, steps } = SCENARIOS[name];
+  const { about, steps, args } = SCENARIOS[name];
   const sessionId = crypto.randomUUID();
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'glance-live-'));
   const screenFile = path.join(cwd, '..', `glance-live-${sessionId.slice(0, 8)}.txt`);
@@ -142,7 +178,7 @@ async function runScenario(name, exe) {
   };
 
   console.log(`\n== ${name}: ${about}`);
-  const pid = start(cwd, sessionId);
+  const pid = start(cwd, sessionId, args);
   let failed = '';
   // What the window showed when a step failed, so the report says why.
   let lastScreen = '';
@@ -158,7 +194,14 @@ async function runScenario(name, exe) {
       } else if (what === 'type') send(arg);
       else if (what === 'key') send(arg);
       else if (what === 'pause') await sleep(arg);
-      else if (what === 'until' || what === 'expect') {
+      else if (what === 'message') sendMessage(cwd, sessionId, arg);
+      else if (what === 'never') {
+        if (await waitFor(arg, ms)) {
+          failed = `a line matching ${arg} showed up`;
+          lastScreen = screen();
+          break;
+        }
+      } else if (what === 'until' || what === 'expect') {
         const ok = await waitFor(arg, ms);
         await clearDialogs();
         // A missed 'until' means the scenario can't go on either.

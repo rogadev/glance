@@ -156,6 +156,11 @@ const ATTENTION_NOTIFICATIONS = new Set([
   'agent_needs_input',
 ]);
 
+// Reasons that mean "asking you something". Once the engine says it's busy
+// again, you've answered, so the pane goes back to working.
+const ASKED = new Set(['asking', 'permission', 'subagent-permission', 'elicitation', ...ATTENTION_NOTIFICATIONS]);
+ASKED.delete('idle_prompt');
+
 export function emptyState() {
   return { state: ATTENTION, reason: 'init', background: {} };
 }
@@ -459,13 +464,44 @@ function trackSchedules(background, input, now) {
  * Decides the next pane state from the previous state and one hook event.
  * Pure: no I/O, so every rule is covered by glance.test.mjs.
  *
- * @param {{state: string, reason: string, background: object, updatedAt?: number}} prev
+ * While the engine says a prompt is waiting on you (SessionState), the pane is
+ * on needs you whatever else happens: a turn can go on running tools under an
+ * open dialog, such as a message from another session held for your approval.
+ * `under` keeps what the pane would show without the prompt, and events go on
+ * updating it, so the pane is right again the moment you answer.
+ *
+ * @param {{state: string, reason: string, background: object, updatedAt?: number,
+ *   under?: {state: string, reason: string}}} prev
  * @param {object} input The hook's stdin JSON, or a TitleIdle event from paint.exe --watch.
  * @param {number} now Epoch milliseconds.
- * @returns {{state: string, reason: string, background: object} | null}
+ * @returns {{state: string, reason: string, background: object,
+ *   under?: {state: string, reason: string}} | null}
  *   The next state, or null when the session ends.
  */
 export function decide(prev, input, now) {
+  const { under, ...shown } = prev;
+  const event = input.hook_event_name;
+  const wait = ({ state, reason, background }) => ({ state: ATTENTION, reason: 'waiting', background, under: { state, reason } });
+  const beneath = under ? { ...shown, ...under } : shown;
+
+  if (event === 'SessionState') {
+    const current = { state: beneath.state, reason: beneath.reason, background: liveBackground(prev, now) };
+    if (input.status === 'waiting') return wait(current);
+    if (under && input.status === 'busy' && ASKED.has(under.reason)) return { ...current, state: WORKING, reason: 'answered' };
+    return current;
+  }
+  if (!under) return decideEvent(shown, input, now);
+
+  // A fresh process has no dialog open, and /glance-fix clears everything.
+  if ((event === 'SessionStart' && input.source !== 'compact') || event === 'GlanceReset') return decideEvent(beneath, input, now);
+  // The notification for the prompt that's already showing comes seconds late.
+  if (event === 'Notification' && input.notification_type !== 'idle_prompt') return wait({ ...beneath, background: liveBackground(prev, now) });
+  const next = decideEvent(beneath, input, now);
+  return next && wait(next);
+}
+
+/** Decides the state one event leads to, leaving aside whether a prompt is waiting on you. */
+function decideEvent(prev, input, now) {
   const event = input.hook_event_name;
   const fromMain = !input.agent_id;
   const background = liveBackground(prev, now);
@@ -1300,7 +1336,7 @@ function apply(input, stateFile, lockNote) {
   } else if (unreadable) notes.push(`state-unreadable:${unreadable}`);
   const next = decide(prev, input, now);
 
-  const detail = [input.tool_name, input.notification_type, input.source, input.agent_type, input.glance_via && `via:${input.glance_via}`]
+  const detail = [input.tool_name, input.notification_type, input.status, input.waiting_for, input.source, input.agent_type, input.glance_via && `via:${input.glance_via}`]
     .filter(Boolean)
     .join(' ');
   const who = input.agent_id ? `agent:${String(input.agent_id).slice(0, 8)}` : 'main';
