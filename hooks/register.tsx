@@ -625,8 +625,13 @@ export const register: Register = (on) => {
    * The engine's own word on whether a prompt is waiting on you. A message
    * from another session held for your approval opens a dialog over a turn that
    * goes on running tools, and sends only a notification, 6 seconds late.
+   *
+   * Hooked through a glob because `session.state` is new in Claude Code
+   * 2.1.333: an older one refuses the whole module over a name it doesn't know,
+   * but loads this and never raises the event.
    */
-  on('session.state', async ($, e, next) => {
+  on('session.*', async ($, e, next) => {
+    if (next.event !== 'session.state' || !('status' in e)) return next(e)
     const waiting = e.status === 'waiting'
     // Only a wait starting or ending matters. The first report always goes, in
     // case the mod was reloaded with a wait on record.

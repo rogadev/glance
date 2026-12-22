@@ -70,9 +70,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Install the oldest Claude Code glance supports
+        # The minimum in the README's requirements. An event name this version
+        # doesn't know makes it refuse the whole mod, so it has to validate here.
+        run: npm install --global @anthropic-ai/claude-code@2.1.319
+      - name: The oldest supported version accepts the mod
+        run: claude plugin validate .
       - name: Install Claude Code
         # The version the mod was last verified against; bump it on purpose.
-        run: npm install --global @anthropic-ai/claude-code@2.1.319
+        run: npm install --global @anthropic-ai/claude-code@2.1.355
       - name: Validate the plugin and its marketplace file
         run: claude plugin validate .
       - name: Mod tests
