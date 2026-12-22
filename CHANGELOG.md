@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.4](https://github.com/rogadev/glance/compare/v0.6.3...v0.6.4) (2026-12-22)
+
+### Bug Fixes
+
+* name Windows Terminal in /glance-check when it opened the session as the default terminal ([1fd1c39](https://github.com/rogadev/glance/commit/1fd1c39206946ce8a7b7f513bd0d6333a47ffd5c))
+* keep the pane on needs you while a prompt or held message waits for an answer ([7e35dbb](https://github.com/rogadev/glance/commit/7e35dbb703fa0707cc6a2d5596100630a081a4a2))
+* load the mod on Claude Code versions without session.state ([b4ba737](https://github.com/rogadev/glance/commit/b4ba737a481ee43152a265e84ab291ea6d7fffc4))
+
 ## [0.6.3](https://github.com/rogadev/glance/compare/v0.6.2...v0.6.3) (2026-12-08)
 
 ### Bug Fixes

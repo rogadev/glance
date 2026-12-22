@@ -9,7 +9,8 @@ import type { Pane } from '../types'
 // entries), PreToolUse (through `tool.call`, which carries a subagent's
 // `agentId`), Esc (`turn.complete` aborted, which fires no settings hook), the
 // engine's isWorking (UiWorking and UiIdle, for what sends no hook, such as
-// bash mode or a cancelled /compact), a Tick when glance.mjs asks to be
+// bash mode or a cancelled /compact), whether a prompt is waiting on you
+// (`session.state`), a Tick when glance.mjs asks to be
 // checked on later (background work expires with no event), /glance-check,
 // and /glance-fix. The desktop app has no terminal to tint, so there the mod
 // draws a band above the prompt from the state glance.mjs reports back.
@@ -338,6 +339,9 @@ let uiChanges = 0
 // for a second or two (isWorking), which isn't Claude working.
 let ownCommands = 0
 
+// Whether the engine last said a prompt was waiting on you; undefined until it reports.
+let wasWaiting: boolean | undefined
+
 /** How long isWorking must stay true before it counts: /exit and the like flip it briefly. */
 const WORKING_SETTLE_MS = 1500
 
@@ -614,6 +618,28 @@ export const register: Register = (on) => {
       tool_name: e.tool,
       ...(e.agentId === undefined ? {} : { agent_id: e.agentId }),
     })
+    return next(e)
+  }).catch(failOpen)
+
+  /**
+   * The engine's own word on whether a prompt is waiting on you. A message
+   * from another session held for your approval opens a dialog over a turn that
+   * goes on running tools, and sends only a notification, 6 seconds late.
+   *
+   * Hooked through a glob because `session.state` is new in Claude Code
+   * 2.1.333: an older one refuses the whole module over a name it doesn't know,
+   * but loads this and never raises the event.
+   */
+  on('session.*', async ($, e, next) => {
+    if (next.event !== 'session.state' || !('status' in e)) return next(e)
+    const waiting = e.status === 'waiting'
+    // Only a wait starting or ending matters. The first report always goes, in
+    // case the mod was reloaded with a wait on record.
+    if (waiting || wasWaiting !== false) {
+      const session_id = await $.session.id()
+      await glance($, { hook_event_name: 'SessionState', session_id, status: e.status, waiting_for: e.waitingFor })
+    }
+    wasWaiting = waiting
     return next(e)
   }).catch(failOpen)
 

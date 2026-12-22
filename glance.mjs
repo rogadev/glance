@@ -156,6 +156,11 @@ const ATTENTION_NOTIFICATIONS = new Set([
   'agent_needs_input',
 ]);
 
+// Reasons that mean "asking you something". Once the engine says it's busy
+// again, you've answered, so the pane goes back to working.
+const ASKED = new Set(['asking', 'permission', 'subagent-permission', 'elicitation', ...ATTENTION_NOTIFICATIONS]);
+ASKED.delete('idle_prompt');
+
 export function emptyState() {
   return { state: ATTENTION, reason: 'init', background: {} };
 }
@@ -459,13 +464,44 @@ function trackSchedules(background, input, now) {
  * Decides the next pane state from the previous state and one hook event.
  * Pure: no I/O, so every rule is covered by glance.test.mjs.
  *
- * @param {{state: string, reason: string, background: object, updatedAt?: number}} prev
+ * While the engine says a prompt is waiting on you (SessionState), the pane is
+ * on needs you whatever else happens: a turn can go on running tools under an
+ * open dialog, such as a message from another session held for your approval.
+ * `under` keeps what the pane would show without the prompt, and events go on
+ * updating it, so the pane is right again the moment you answer.
+ *
+ * @param {{state: string, reason: string, background: object, updatedAt?: number,
+ *   under?: {state: string, reason: string}}} prev
  * @param {object} input The hook's stdin JSON, or a TitleIdle event from paint.exe --watch.
  * @param {number} now Epoch milliseconds.
- * @returns {{state: string, reason: string, background: object} | null}
+ * @returns {{state: string, reason: string, background: object,
+ *   under?: {state: string, reason: string}} | null}
  *   The next state, or null when the session ends.
  */
 export function decide(prev, input, now) {
+  const { under, ...shown } = prev;
+  const event = input.hook_event_name;
+  const wait = ({ state, reason, background }) => ({ state: ATTENTION, reason: 'waiting', background, under: { state, reason } });
+  const beneath = under ? { ...shown, ...under } : shown;
+
+  if (event === 'SessionState') {
+    const current = { state: beneath.state, reason: beneath.reason, background: liveBackground(prev, now) };
+    if (input.status === 'waiting') return wait(current);
+    if (under && input.status === 'busy' && ASKED.has(under.reason)) return { ...current, state: WORKING, reason: 'answered' };
+    return current;
+  }
+  if (!under) return decideEvent(shown, input, now);
+
+  // A fresh process has no dialog open, and /glance-fix clears everything.
+  if ((event === 'SessionStart' && input.source !== 'compact') || event === 'GlanceReset') return decideEvent(beneath, input, now);
+  // The notification for the prompt that's already showing comes seconds late.
+  if (event === 'Notification' && input.notification_type !== 'idle_prompt') return wait({ ...beneath, background: liveBackground(prev, now) });
+  const next = decideEvent(beneath, input, now);
+  return next && wait(next);
+}
+
+/** Decides the state one event leads to, leaving aside whether a prompt is waiting on you. */
+function decideEvent(prev, input, now) {
   const event = input.hook_event_name;
   const fromMain = !input.agent_id;
   const background = liveBackground(prev, now);
@@ -658,15 +694,62 @@ const TERMINALS = [
  * Names the terminal from the environment Claude Code (and so each hook)
  * inherits from it. Pure, for the tests.
  *
+ * On Windows, when no variable names the terminal, the console's host decides.
+ * Windows Terminal sets WT_SESSION only for the tabs it starts itself; a session
+ * it receives as the default terminal (from a launcher, shortcut, or script) has
+ * no variable at all, but its console window is a PseudoConsoleWindow owned by
+ * WindowsTerminal.exe.
+ *
  * @param {Record<string, string | undefined>} env For example process.env.
  * @param {string} [platform] process.platform, or another for the tests.
+ * @param {{windowClass: string, owner: string} | null} [host] The console
+ *   window's class and its owner process (no .exe), from paint.exe --host.
  * @returns {{name: string, support: string}} support is 'confirmed',
  *   'expected', or 'unknown'.
  */
-export function detectTerminal(env, platform = process.platform) {
+export function detectTerminal(env, platform = process.platform, host = null) {
   for (const [name, test, support] of TERMINALS) if (test(env)) return { name, support };
-  if (platform === 'win32' && !env.TERM_PROGRAM) return { name: 'Windows console (conhost)', support: 'unknown' };
+  if (platform === 'win32' && !env.TERM_PROGRAM) {
+    if (host && host.owner.toLowerCase() === 'windowsterminal') return { name: 'Windows Terminal', support: 'confirmed' };
+    if (host && host.windowClass === 'PseudoConsoleWindow') return { name: `${host.owner} (pseudo console)`, support: 'unknown' };
+    return { name: 'Windows console (conhost)', support: 'unknown' };
+  }
   return { name: env.TERM_PROGRAM || env.TERM || 'unknown', support: 'unknown' };
+}
+
+/**
+ * Reads what paint.exe --host answered. Pure, for the tests.
+ *
+ * @param {{status?: number | null, stdout?: string, error?: {code?: string, message?: string}}} r
+ *   spawnSync's result.
+ * @returns {{host: {windowClass: string, owner: string} | null, note: string}}
+ *   The host, or null when there is none or the probe failed, and the note for
+ *   the check's log line.
+ */
+export function hostFromProbe(r) {
+  if (r.error) {
+    const why = r.error.code === 'ETIMEDOUT' ? 'timeout' : r.error.code || r.error.message;
+    return { host: null, note: `host-probe-failed:${why}` };
+  }
+  if (r.status !== 0) return { host: null, note: `host-probe-failed:${PAINT_ERRORS[r.status] || r.status}` };
+  const out = String(r.stdout || '').trim();
+  // The console has no window: an answer, not a failure.
+  if (out === 'none -') return { host: null, note: 'host:none' };
+  const words = out.split(' ');
+  if (words.length !== 2 || !words[0] || !words[1]) return { host: null, note: 'host-probe-failed:unparsed' };
+  return { host: { windowClass: words[0], owner: words[1] }, note: `host:${out}` };
+}
+
+/**
+ * Asks paint.exe which window hosts Claude's console. Windows only, and only
+ * for /glance-check: it costs a process start, so no ordinary hook runs it.
+ */
+function probeHost() {
+  if (process.platform !== 'win32') return { host: null, note: '' };
+  // Tests set GLANCE_NO_PAINT; skipping keeps their report the same in or out of a Claude pane.
+  if (process.env.GLANCE_NO_PAINT) return { host: null, note: 'host-probe-skipped:disabled' };
+  const args = process.env.GLANCE_CLAUDE_PID ? ['--host', process.env.GLANCE_CLAUDE_PID] : ['--host'];
+  return hostFromProbe(spawnSync(PAINT_EXE, args, { encoding: 'utf8', timeout: 2000, windowsHide: true }));
 }
 
 /**
@@ -772,12 +855,14 @@ function check(input, stateFile) {
     ({ note, state } = readForReport(stateFile, lockNote));
     restore = paint(osc(state.state));
   });
+  const probe = probeHost();
   const report = {
     version: glanceVersion(),
     platform: `${process.platform} ${process.arch}`,
     node: process.version,
     surface: input.surface || 'unknown',
-    terminal: detectTerminal(process.env),
+    terminal: detectTerminal(process.env, process.platform, probe.host),
+    host: probe.host ? `${probe.host.windowClass} ${probe.host.owner}` : null,
     painter: process.platform === 'win32' ? 'paint.exe' : 'tty',
     flash,
     restore,
@@ -787,7 +872,7 @@ function check(input, stateFile) {
   };
   log(
     `${new Date().toISOString()} ${String(input.session_id || '').slice(0, 8)} main GlanceCheck -> ${report.state}` +
-      `${note ? ' ' + note : ''} flash:${flash} restore:${restore} terminal:${report.terminal.name}`,
+      `${note ? ' ' + note : ''} flash:${flash} restore:${restore} terminal:${report.terminal.name}${probe.note ? ' ' + probe.note : ''}`,
   );
   // The state line first, as apply() prints it, so the mod's band stays current.
   if (input.glance_via === 'mod') process.stdout.write(stateLine(state, Date.now()) + '\n');
@@ -1251,7 +1336,7 @@ function apply(input, stateFile, lockNote) {
   } else if (unreadable) notes.push(`state-unreadable:${unreadable}`);
   const next = decide(prev, input, now);
 
-  const detail = [input.tool_name, input.notification_type, input.source, input.agent_type, input.glance_via && `via:${input.glance_via}`]
+  const detail = [input.tool_name, input.notification_type, input.status, input.waiting_for, input.source, input.agent_type, input.glance_via && `via:${input.glance_via}`]
     .filter(Boolean)
     .join(' ');
   const who = input.agent_id ? `agent:${String(input.agent_id).slice(0, 8)}` : 'main';

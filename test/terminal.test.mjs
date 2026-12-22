@@ -95,4 +95,13 @@ test('Windows: paint.exe attaches to a console and paints it', { skip: process.p
   assert.match(lastLog(log), /-> working \[prompt\] bg=0 ok$/);
   assert.equal(run({ hook_event_name: 'Stop', session_id: 'term-win' }).status, 0);
   assert.match(lastLog(log), /-> attention \[stop\] bg=0 ok$/);
+
+  // /glance-check asks paint.exe --host which window hosts that console. A
+  // hidden console is a conhost window, or a pseudo console where another
+  // terminal takes over new consoles.
+  const checked = run({ hook_event_name: 'GlanceCheck', session_id: 'term-win', surface: 'terminal' });
+  assert.equal(checked.status, 0);
+  const report = JSON.parse(checked.stdout.trim().split('\n').pop());
+  assert.match(report.host, /^(ConsoleWindowClass|PseudoConsoleWindow) \S+$/);
+  assert.ok(lastLog(log).includes(` host:${report.host}`), lastLog(log));
 });

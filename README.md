@@ -54,7 +54,7 @@ glance paints the terminal window Claude Code runs in, so what matters is the wi
 
 | Where | Status |
 |---|---|
-| Windows Terminal (Windows 10 and 11) | Confirmed |
+| Windows Terminal (Windows 10 and 11), including sessions it opens as the default terminal (from a launcher, shortcut, or script) | Confirmed |
 | macOS and Linux: iTerm2, Ghostty, kitty, WezTerm, Alacritty, Konsole, GNOME Terminal and other VTE terminals | Expected: they document both color codes, and CI proves glance sends the codes to a real pseudo-terminal on macOS and Linux. Not yet confirmed on screen |
 | VS Code's terminal | Expected (its terminal supports both codes); not yet confirmed |
 | macOS Terminal | Unknown: it may not support the reset code, so the tint may not clear |
@@ -80,7 +80,7 @@ glance saves your colors in `~/.claude/glance.json`, which you can also edit by 
 
 ## Check it works: `/glance-check`
 
-Type `/glance-check` in a session. glance shows the working color for 1.5 seconds, then puts the pane back, and prints a report: the terminal it detected and what's known about it, whether painting succeeded, the current state, and your glance, Node, and system versions. If the painting succeeded but you didn't see the color change, your terminal ignores the codes; the report is what an issue needs. It changes no state.
+Type `/glance-check` in a session. glance shows the working color for 1.5 seconds, then puts the pane back, and prints a report: the terminal it detected and what's known about it, whether painting succeeded, the current state, and your glance, Node, and system versions. On Windows, when no environment variable names the terminal, it asks the console which window hosts it, so a session Windows Terminal opened as the default terminal is still named Windows Terminal. If the painting succeeded but you didn't see the color change, your terminal ignores the codes; the report is what an issue needs. It changes no state.
 
 ## Fix a stuck tint: `/glance-fix`
 
@@ -137,6 +137,7 @@ There's also a long-lived **title watcher** (`paint.exe --watch`), **off** by de
 | `PostToolUse`, `PostToolUseFailure`, `ElicitationResult` | Working (main thread, or a subagent clearing its own permission prompt); a `tool_response.backgroundTaskId` adds a background shell, and a successful `TaskStop` (or the older `KillShell`) removes the task it stopped; `ScheduleWakeup` and `CronCreate` add a scheduled run, and `ScheduleWakeup` with `stop` or `CronDelete` removes it |
 | `PermissionRequest`, `Elicitation` | Needs you |
 | `Notification` | Needs you for `permission_prompt`, `idle_prompt`, `elicitation_*dialog`, `agent_needs_input`; `idle_prompt` with live background work stays working (a subagent, a scheduled run) or standby (a shell or monitor Claude is waiting on) |
+| `SessionState` (from the mod) | The engine's `session.state`: `waiting` the moment any prompt or dialog waits on you, then `busy` or `idle` once it's answered. While it's waiting: needs you (`waiting`), whatever else the turn does; other events update what's underneath (`under` in the state file) and the pane goes back to that when the wait ends, or to working (`answered`) if what's underneath is the question you just answered |
 | `SubagentStart` / `SubagentStop` | Add / remove the agent; no color change. `SubagentStop` also brings the tracked background work in line with its `background_tasks` list, as `Stop` does |
 | `Stop` (main thread) | First brings the tracked background work in line with `background_tasks`, the list Claude Code sends of everything still in flight: what it no longer names is dropped, what glance missed is added. Then working (`background-running`) while a subagent, a workflow, or a scheduled run due within the hour is live; standby (`shell-running`) while only a shell or monitor Claude is waiting on is (see Standing by, above); otherwise needs you, even with a dev server or a plugin's monitor still running |
 | `UiWorking` (from the mod) | The engine's `isWorking` turned true and stayed true for 1.5 s. Working (`ui-working`), but only when the pane is on needs-you because something finished (a stop, an Esc, a session start); never over a question, a permission prompt, or a dialog. This is what tints bash mode (`! command`), which sends no hook |
@@ -150,7 +151,7 @@ There's also a long-lived **title watcher** (`paint.exe --watch`), **off** by de
 | `GlanceReset` (from `/glance-fix`) | Needs you (`reset`); keeps only agents the engine still lists as running, drops every shell and scheduled run; saves a diagnosis to `fix-<session id>.json` |
 | `SessionEnd` | Reset to the profile background; delete the state file |
 
-Events from inside a subagent never cover up a question the main thread is waiting on.
+Events from inside a subagent never cover up a question the main thread is waiting on, and no event covers a prompt the engine says is waiting on you.
 
 ## Safety nets
 
@@ -204,6 +205,9 @@ Events from inside a subagent never cover up a question the main thread is waiti
 - (2026-11-09, 2.1.321) A monitor Claude starts with the Monitor tool reports `tool_response` `{ taskId, timeoutMs, persistent }` on its `PostToolUse`. A session with a monitor it never started (most likely a plugin's) listed it in `background_tasks` at every `Stop`, so before glance stopped adopting those for standby, four finished turns in one session stayed purple until `/glance-fix`; a `pnpm dev:start` dev server did the same after Claude handed back.
 - (2026-11-23, 2.1.330) A background `pwsh -NoProfile -File compare-pillow.ps1`, a batch job Claude said it would come back to when it finished, showed needs you for the eight minutes it ran: it wasn't a wait shape, so it didn't hold standby. Jobs that run to completion now count.
 - (2026-11-23, 2.1.330) In every transcript changed from 2026-11-15 to 2026-11-22 (106 transcripts, 143 background shells), 20 background shells that weren't wait shapes were still running when the turn ended, then completed and woke Claude: test, lint, and build runs, for 0 to 567 seconds each (median about 2 minutes, about 46 minutes in all) on needs you. 15 of the 20 read their own `$?`; of the 71 shells that never reported an end (dev servers, API servers, and file watchers among them), none that read `$?` was a server. Of the other 5, three piped into `tail -N` and two were test runs (`vitest --run`, a `test:*` script). Issue #22 has the commands, which `test/glance.test.mjs` checks.
+- (2026-12-11, 2.1.345) A session that Windows Terminal receives through default terminal handoff (a launcher started `powershell.exe -Command "...; claude ..."`, and Windows Terminal is the system's default terminal app) has no `WT_SESSION`, `WT_PROFILE_ID`, or `TERM_PROGRAM`, yet paints normally: a screen capture showed its pane at exactly `CONFIG.workingColor` while it worked. Attached to its `claude.exe` console, `GetConsoleWindow()` returns a `PseudoConsoleWindow` whose root owner is a `CASCADIA_HOSTING_WINDOW_CLASS` window of `WindowsTerminal.exe`. The legacy console's window is a visible `ConsoleWindowClass` window of `conhost.exe`. Walking `claude.exe`'s parent processes never reaches `WindowsTerminal.exe` after a handoff, so `/glance-check` asks the console window instead (`paint.exe --host`).
+- (2026-12-22, 2.1.355) A message from another session in a different permission mode (for example, one that bypasses permissions) is held for approval in a "Held message from another session" dialog, over a turn that goes on running tools underneath. It sends no `PermissionRequest`, only a `permission_prompt` notification 6 seconds after the dialog opens, and nothing in the settings hooks marks the answer. The turn's next tool event painted the pane working again 3 seconds after that notification, with the dialog still open. The engine's `session.state` (a probe mod in a live session) says `waiting`, `waitingFor: 'permission prompt'`, within 10 ms of the dialog opening. An ordinary permission prompt reports the same, and `busy` comes the moment you approve: 9 seconds before a slow approved command finished. `/config` left open past the end of a turn says `waiting`, `dialog open`. A message held by `crossSessionInbound: "hold"` in a project's settings shows only a notice, no dialog, and doesn't report `waiting`. The `held-message` live scenario covers this.
+- (2026-12-22) `session.state` first exists in Claude Code 2.1.333: 2.1.332 and 2.1.319 refuse a module that names it, whole ("is not an event"), which would switch the tint off there. So the mod hooks `session.*` and checks `next.event`, which those versions accept. On them a held message still only turns the pane on its late notification, as before.
 
 ## Open questions
 
@@ -211,9 +215,7 @@ Events from inside a subagent never cover up a question the main thread is waiti
 - Marketplace auto-update is described above from Claude Code's docs, not by experiment: whether it's off by default for glance's marketplace, and when an update lands once it's on.
 - The `Tick` is tested with the mod test kit's clock, not yet seen live: whether a `$.clock.after` timer set from one hook still fires an hour later in an idle session, in the terminal and the desktop app. The log shows it as a `Tick` line.
 - The standby color (`#29203B`, a dark purple) was picked on 2026-11-09 from mockups beside the other two states, after the first one (`#161D25`, a dimmer slate) read as too close to a near-black terminal. It hasn't been judged on a real screen across a room yet, or on a light or a non-black profile background. Change `CONFIG.standbyColor` in `glance.mjs`.
-- Whether a main-thread tool event can cover a permission prompt that a background subagent is waiting on. The state is one reason at a time, so a `PreToolUse` or `PostToolUse` from the main thread turns the pane working whatever was asked before. No session logged so far has a `PermissionRequest` to test it against.
 - The cron offset is taken once, when the job is created, so a recurring cron that crosses a daylight-saving change is off by an hour until it's recreated (jobs expire after 7 days anyway).
-- After you approve a permission prompt, the pane stays on needs-you until that tool finishes, so a long approved command looks idle. No event marks the approval: `tool.check` runs before the prompt, and `ui.press` and `ui.select` only cover components a plugin draws.
 - Agent teams are untested: whether teammates send `SubagentStart`, and what `TeammateIdle` should mean for the lead's pane. `TaskCreated` and `TaskCompleted` are task-list events, not busy signals, so glance ignores them. `PermissionDenied` (a rule or auto mode refusing a tool) needs nothing: Claude keeps working.
 - The title watcher depends on Claude Code's title glyphs. If a release changes them, `TitleIdle` stops firing. The log shows whether `TitleIdle` lines still appear.
 

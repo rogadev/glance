@@ -9,6 +9,7 @@ import {
   diagnoseReset,
   emptyState,
   endedTaskIds,
+  hostFromProbe,
   normalizeColor,
   osc,
   parseColors,
@@ -609,6 +610,50 @@ test('detectTerminal falls back to what the environment names, then to unknown',
   assert.deepEqual(detectTerminal({}, 'win32'), { name: 'Windows console (conhost)', support: 'unknown' });
 });
 
+test('detectTerminal names Windows Terminal from the console host when the environment has no WT_SESSION', () => {
+  // Default terminal handoff: Windows Terminal hosts the session but sets no variable.
+  const wt = { windowClass: 'PseudoConsoleWindow', owner: 'WindowsTerminal' };
+  assert.deepEqual(detectTerminal({}, 'win32', wt), { name: 'Windows Terminal', support: 'confirmed' });
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'windowsterminal' }), {
+    name: 'Windows Terminal',
+    support: 'confirmed',
+  });
+});
+
+test('detectTerminal lets the environment win over the console host', () => {
+  assert.equal(detectTerminal({ TERM_PROGRAM: 'vscode' }, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'Code' }).name, 'VS Code');
+  assert.deepEqual(detectTerminal({ TERM_PROGRAM: 'Hyper' }, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'WindowsTerminal' }), {
+    name: 'Hyper',
+    support: 'unknown',
+  });
+});
+
+test('detectTerminal never confirms a console host it does not know', () => {
+  const conhost = { name: 'Windows console (conhost)', support: 'unknown' };
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'PseudoConsoleWindow', owner: 'Foo' }), {
+    name: 'Foo (pseudo console)',
+    support: 'unknown',
+  });
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'ConsoleWindowClass', owner: 'conhost' }), conhost);
+  assert.deepEqual(detectTerminal({}, 'win32', { windowClass: 'Other', owner: 'x' }), conhost);
+  assert.deepEqual(detectTerminal({}, 'win32', null), conhost);
+});
+
+test('hostFromProbe reads the paint.exe --host answer and names every failure', () => {
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: 'PseudoConsoleWindow WindowsTerminal\r\n' }), {
+    host: { windowClass: 'PseudoConsoleWindow', owner: 'WindowsTerminal' },
+    note: 'host:PseudoConsoleWindow WindowsTerminal',
+  });
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: 'none -' }), { host: null, note: 'host:none' });
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: 'one two three' }), { host: null, note: 'host-probe-failed:unparsed' });
+  assert.deepEqual(hostFromProbe({ status: 0, stdout: '' }), { host: null, note: 'host-probe-failed:unparsed' });
+  assert.deepEqual(hostFromProbe({ status: 3 }), { host: null, note: 'host-probe-failed:no-claude-ancestor' });
+  assert.deepEqual(hostFromProbe({ status: 9 }), { host: null, note: 'host-probe-failed:9' });
+  assert.deepEqual(hostFromProbe({ error: { code: 'ETIMEDOUT' } }), { host: null, note: 'host-probe-failed:timeout' });
+  assert.deepEqual(hostFromProbe({ error: { code: 'ENOENT' } }), { host: null, note: 'host-probe-failed:ENOENT' });
+  assert.deepEqual(hostFromProbe({ error: { message: 'boom' } }), { host: null, note: 'host-probe-failed:boom' });
+});
+
 test('a manual /compact ends once, though PostCompact and SessionStart (compact) both arrive', () => {
   const s = run([
     main('PreCompact', { trigger: 'manual' }),
@@ -1084,4 +1129,74 @@ test('saveState gives up after five failed renames, removes its temp file, and s
   const tmp = io.calls[0][1];
   assert.deepEqual(io.calls.at(-1), ['rm', tmp]);
   assert.equal(io.calls.some(([op, file]) => op !== 'rename' && file === 's.json'), false);
+});
+
+const waits = main('SessionState', { status: 'waiting', waiting_for: 'permission prompt' });
+const busy = main('SessionState', { status: 'busy' });
+const idle = main('SessionState', { status: 'idle' });
+const turnGoesOn = [main('PreToolUse', { tool_name: 'Bash' }), main('PostToolUse', { tool_name: 'Bash' })];
+const heldNotice = main('Notification', { notification_type: 'permission_prompt' });
+
+test('a held message keeps the pane on needs you while the turn runs tools under its dialog', () => {
+  // Seen live: the notification comes 6 s after the dialog, and the turn's next tool painted over it.
+  const s = run([main('UserPromptSubmit'), waits]);
+  assert.equal(s.state, ATTENTION);
+  assert.equal(s.reason, 'waiting');
+  const later = run([...turnGoesOn, heldNotice, ...turnGoesOn, main('UserPromptSubmit'), main('UiWorking')], s);
+  assert.equal(later.state, ATTENTION);
+  const answered = run([busy], later);
+  assert.equal(answered.state, WORKING);
+  assert.equal('under' in answered, false);
+});
+
+test('a dialog answered after the turn ended leaves the pane where the turn left it', () => {
+  const start = [main('UserPromptSubmit'), waits, heldNotice];
+  assert.equal(run([...start, main('Stop'), idle]).reason, 'stop');
+  const standby = run([main('UserPromptSubmit'), bgShell('b1'), waits, main('Stop'), heldNotice]);
+  assert.equal(standby.state, ATTENTION);
+  assert.equal(run([idle], standby).state, STANDBY);
+});
+
+test('an approved permission prompt is working at once, not when its tool finishes', () => {
+  const ask = main('PermissionRequest', { tool_name: 'Bash' });
+  for (const order of [[ask, waits], [waits, ask]]) {
+    const s = run([main('UserPromptSubmit'), ...order]);
+    assert.equal(s.state, ATTENTION);
+    assert.equal(run([busy], s).reason, 'answered');
+  }
+});
+
+test("a main-thread tool never covers a subagent's permission prompt", () => {
+  const s = run([main('UserPromptSubmit'), sub('SubagentStart', 'a1'), sub('PermissionRequest', 'a1'), waits, ...turnGoesOn]);
+  assert.equal(s.state, ATTENTION);
+  assert.deepEqual(ids(s), ['a1']);
+});
+
+test('Esc at a prompt ends on needs you, whichever report lands first', () => {
+  const s = run([main('UserPromptSubmit'), main('PermissionRequest'), waits]);
+  assert.equal(run([busy, main('TurnAborted')], s).state, ATTENTION);
+  assert.equal(run([main('TurnAborted'), busy], s).state, ATTENTION);
+});
+
+test('background work that starts or ends under a dialog is still tracked', () => {
+  const s = run([main('UserPromptSubmit'), sub('SubagentStart', 'a1'), waits, sub('SubagentStop', 'a1'), sub('SubagentStart', 'a2')]);
+  assert.deepEqual(ids(s), ['a2']);
+  assert.equal(s.state, ATTENTION);
+});
+
+test('busy or idle with no prompt waiting changes nothing', () => {
+  for (const events of [[main('UserPromptSubmit')], [main('Stop')], [main('PermissionRequest')]]) {
+    const s = run(events);
+    for (const report of [busy, idle]) assert.equal(run([report], s).reason, s.reason);
+  }
+});
+
+test('a new process, /glance-fix, and the end of the session clear a wait', () => {
+  const s = run([main('UserPromptSubmit'), waits]);
+  for (const clear of [main('SessionStart', { source: 'resume' }), main('GlanceReset')]) {
+    const n = run([clear], s);
+    assert.equal('under' in n, false);
+    assert.equal(run([main('UserPromptSubmit')], n).state, WORKING);
+  }
+  assert.equal(run([main('SessionEnd')], s), null);
 });
