@@ -35,7 +35,7 @@ Assume the old version of the app keeps running against the new schema during a 
 - **Never rename or drop in one step** a column or table that live traffic reads or writes. A rename is add, backfill, switch, then drop later. A one-step rename or drop of something in use is a Blocker.
 - **New non-null columns get a default or a backfill first.** Adding a non-null column with no default to a table with rows fails or locks; add it nullable or with a default, backfill, then tighten the constraint.
 - **Constraints go on after the data satisfies them.** Where the engine supports adding a constraint without validating existing rows and validating it later, prefer that on large tables.
-- **The deploy order is stated.** The brief and the report say whether the migration runs before or after the code deploys, and why each version of the code works against each schema state it will meet.
+- **The deploy order is stated.** The plan and the report say whether the migration runs before or after the code deploys, and why each version of the code works against each schema state it will meet.
 
 ## Locks and large tables
 
@@ -54,7 +54,7 @@ Assume the old version of the app keeps running against the new schema during a 
 
 ## Indexes
 
-- **Each index serves a real query.** It matches that query's filter, join, and sort columns, in an order the query can use. Name the query in the brief or report.
+- **Each index serves a real query.** It matches that query's filter, join, and sort columns, in an order the query can use. Name the query in the plan or report.
 - **No speculative indexes.** An index added "just in case" or on every foreign key by reflex, with no query that needs it, is a finding.
 - **Check for an existing index first.** A new index whose columns are the leading columns of an existing one is usually redundant.
 - **Note the write cost.** Every index slows writes and takes space. On a write-heavy table, say why the read win is worth it.
@@ -68,10 +68,19 @@ Assume the old version of the app keeps running against the new schema during a 
 - **Select what you use.** No `SELECT *` or full-row fetches to read two columns.
 - **Transactions sized to the work.** Group writes that must succeed together in one transaction; keep network calls, file I/O, and user-facing waits out of it.
 
+## Concurrent writes
+
+Assume two requests run the same code at the same moment, and that a user double-clicks or a client retries.
+
+- **No check-then-write without protection.** Reading to see whether a row exists, or whether stock is left, and then writing lets another request in between. Enforce it with a unique constraint, a conditional write (`UPDATE ... WHERE stock > 0`, then check the row count), or a lock, and handle the conflict.
+- **No lost updates.** Reading a value, changing it in the app, and writing it back overwrites whatever landed in between. Use an atomic update (`SET n = n + 1`), a version column, or a row lock.
+- **A write that can be submitted twice is safe to repeat.** A payment, an order, a message, or a webhook handler takes an idempotency key or has a unique constraint that makes the second attempt a no-op.
+- **A transaction alone may not be enough.** At the default isolation level of most engines, two transactions can both read the old value. Know the engine's level before you rely on it.
+
 ## Destructive operations and environments
 
 - **No destructive change unless the task asks for it.** Dropping a table or column, truncating, or deleting data happens only when the task explicitly requires it, and the report names it.
-- **Only local and test databases.** Nothing in a task runs a migration, backfill, seed, or query against any database other than a local or test one. Connection strings for shared, staging, or production databases are never used, even read-only. Running changes against those environments is the deploy process's job, not the builder's.
+- **Only local and test databases.** Nothing in a task runs a migration, backfill, seed, or query against any database other than a local or test one. Connection strings for shared, staging, or production databases are never used, even read-only. Running changes against those environments is the deploy process's job, not the task's.
 - **Seeds stay out of production paths.** Seed and fixture data loads only in development and test, never from a migration or startup path that production runs.
 - **No real personal data in seeds or fixtures.** Never copy rows from a real database into the repo. Use generated or obviously fake values.
 
@@ -87,7 +96,7 @@ These are the signatures of data changes written to look finished rather than to
 6. **Decorative down steps.** A down migration that exists but does not restore the prior shape.
 7. **Unbounded operations.** A full-table `UPDATE` or `DELETE`, or a query with no limit on a table that grows.
 8. **Duplicate shapes.** A type or model re-declared by hand when the data layer generates or infers it.
-9. **Silent destructive steps.** A drop, truncate, or data-deleting statement tucked into a migration with no mention in the brief or report.
+9. **Silent destructive steps.** A drop, truncate, or data-deleting statement tucked into a migration with no mention in the plan or report.
 
 ## What is not a finding
 

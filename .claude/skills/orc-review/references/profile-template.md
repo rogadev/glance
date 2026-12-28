@@ -9,7 +9,7 @@ template-reviewed: <the same number>
 
 # Deep review: <project>
 
-This is a project profile for orc-pack's `orc-review` skill. First check that this repo's own `.claude/` holds `skills/orc-review/SKILL.md`, `skills/orc/references/standards/`, and, in `agents/`, every generic lane `orc-review` dispatches (`quality-reviewer`, `security-reviewer`, `architecture-reviewer`, `ui-reviewer`, `test-coverage-reviewer`, `comment-reviewer`, `fallow`, `usages`, `verifier`, `lint`, `typecheck`, and `test`). When any is missing, even if `~/.claude/` or a plugin has it, stop: name the missing pieces, say the fix is `/orc-review update`, which installs them at project scope to commit with this profile, and run no lanes. Never run a partial review. Otherwise invoke the `orc-review` skill with `$ARGUMENTS (profile: .claude/skills/deep-review/SKILL.md)` and run its workflow with the profile below. Edit only the profile; the workflow lives in `orc-review` and updates with the pack. The pack's generic lanes are the base; **Repo lanes** adds this project's specialists only where the base is thin.
+This is a project profile for orc-pack's `orc-review` skill. First check that this repo's own `.claude/` holds `skills/orc-review/SKILL.md`, `skills/orc/references/standards/`, and, in `agents/`, every generic lane `orc-review` dispatches (`quality-reviewer`, `security-reviewer`, `architecture-reviewer`, `ui-reviewer`, `test-coverage-reviewer`, `comment-reviewer`, `change-reviewer`, `fallow`, `usages`, `verifier`, `lint`, `typecheck`, and `test`). When any is missing, even if `~/.claude/` or a plugin has it, stop: name the missing pieces, say the fix is `/orc-review update`, which installs them at project scope to commit with this profile, and run no lanes. Never run a partial review. Otherwise invoke the `orc-review` skill with `$ARGUMENTS (profile: .claude/skills/deep-review/SKILL.md)` and run its workflow with the profile below. Edit only the profile; the workflow lives in `orc-review` and updates with the pack. The pack's generic lanes are the base; **Repo lanes** adds this project's specialists only where the base is thin.
 
 ## Stack
 
@@ -56,7 +56,7 @@ Each row tells orc-review which surface a path is, and a path may sit in several
 
 ## Ignore
 
-Paths left out of the diff the reviewers read: <generated types, vendored code, build output that is committed, a committed agent-memory directory>.
+Paths left out of the diff the reviewers read: <generated types, vendored code, build output that is committed, a committed agent-memory directory>. Never list orc-pack's skills, agents, or provenance file: the review leaves them out on its own.
 
 ## Architecture
 
@@ -84,7 +84,13 @@ A bullet that starts with `Blocker:` or `Warning:` fixes the severity of a findi
 
 ## Report destination
 
-<Optional. A gitignored folder the report is copied to, for example `tmp/reviews/`, and a command that records each review, for example a ledger script. Delete the section to keep the report in the scratch folder only.>
+Save each report to `tmp/reviews/`, then record the review with the command below. The review fills in the angle brackets each time it runs, so they stay as they are here.
+
+```bash
+node .claude/skills/deep-review/scripts/ledger.mjs --from <merge base> --to <end sha> --verdict <ready|fixes|not-ready|incomplete> --blockers <n> --warnings <n> --nits <n> --report <saved report>
+```
+
+**Ready to merge** is `ready`, **Ready after small fixes** is `fixes`, **Not ready** is `not-ready`, and **Review incomplete** is `incomplete`.
 
 ## Declined template changes
 

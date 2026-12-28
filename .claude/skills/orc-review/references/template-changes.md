@@ -1,6 +1,6 @@
 # Review template changes
 
-**Current review template: 6.**
+**Current review template: 9.**
 
 The review template is `profile-template.md` and `lane-template.md` together: the shape of a project's profile and of its repo lanes. Its number moves only when a change would make an existing profile or lane read differently or miss something, which is rare; pack releases that change anything else leave it alone. It is not the pack version.
 
@@ -56,3 +56,28 @@ A profile left as it is still works: the review reads a line that sends an item 
 
 - **6.1 Remind checks:** replace the `remind` wording in the **Checks** paragraph with the current `profile-template.md` sentence: the review never runs a `remind` check, and `/fix` runs it after its fixes when the condition's paths change. Keep the rest of the paragraph.
 - **6.2 Report sections:** find each line in the profile, its references, its repo lanes, and its **After verification** agent that sends an item to a report section, most often **Needs your attention**: an `Advisor note:`, a check that did not run cleanly, a lane edited this session. Rewrite each to say what the item is and leave out the section; an `Advisor note:` that disputes a finding is one the review settles. Report each line changed.
+
+## Template 7 (orc-review 2.10.0)
+
+**Summary:** a repo lane with a shell gets the profile's **Never run** list in its brief.
+
+A profile left as it is still works, and so does a lane, because the brief's line explains itself.
+
+- **7.1 Never run line:** in each repo lane whose tools include `Bash`, add `Never run` (commands you never run) to **Your brief**, as the current `lane-template.md` has it. A lane without `Bash` needs nothing.
+
+## Template 8 (orc-review 2.11.0)
+
+**Summary:** the review leaves out orc-pack's own files by itself, so a profile no longer lists them.
+
+A profile left as it is still works: an entry that repeats the rule, or names a pack path that no longer exists, does nothing.
+
+- **8.1 Pack files in Ignore:** in the profile's **Ignore** section, delete every entry for orc-pack's own files (its skill directories, its agent files, and `.claude/orc-pack.provenance.md`), with any sentence about keeping that list up to date, such as "When an update adds a skill or agent, add it here too". Keep every other entry, a repo lane, the profile, and `.claude/agent-memory/` included. When an entry's glob covers pack files and project files together, such as `.claude/**`, keep it and name it in the report.
+
+## Template 9 (orc-review 2.11.0)
+
+**Summary:** an optional record of each finished review, so a status display can tell whether unreleased work has been reviewed; repo lanes move to the 5.6 models.
+
+A profile left as it is still works, and keeps no record. A repo lane left as it is keeps running on the model it names.
+
+- **9.1 Review ledger:** offer to keep a record of finished reviews, as the **Review ledger** paragraph of `setup.md`'s **Init** does. On a yes, carry out that paragraph: copy the script, write the **Report destination** section from the current `profile-template.md`, and add the ignore lines. A report folder the profile already names stays; the ledger is always `tmp/reviews/ledger.jsonl`. A script already at `.claude/skills/deep-review/scripts/ledger.mjs`, and the command that runs it, are replaced, because an older script records whatever `HEAD` is rather than the range that was reviewed. A ledger file that already exists stays. On a no, change none of these.
+- **9.2 Repo lane models:** in each repo lane's frontmatter, change `model: claude-opus-5-5` to `claude-opus-5-6` and `model: claude-sonnet-5-5` to `claude-sonnet-5-6`. Keep its `effort`. Leave a lane that names any other model, and name it in the report.

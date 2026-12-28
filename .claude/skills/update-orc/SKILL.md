@@ -1,7 +1,7 @@
 ---
 name: update-orc
-pack: orc-pack@2.7.1
-description: Update an installed orc pack (the copied-into-.claude/ kind) to the latest released version, from any older version in one pass. Reads the local pack version and provenance, finds the latest GitHub release, fetches the pack at that tag, builds the cumulative update map from every changelog entry in range, and dispatches the orc-updater subagent (Opus 5.5) to converge the install on the latest kit. Use whenever the user says "/update-orc", "update orc", "update the orc pack", "is there a newer orc", "refresh orc", or "get the latest orc-pack".
+pack: orc-pack@2.12.0
+description: Update an installed orc pack (the copied-into-.claude/ kind) to the latest released version, from any older version in one pass. Reads the local pack version and provenance, finds the latest GitHub release, fetches the pack at that tag, builds the cumulative update map from every changelog entry in range, and dispatches the orc-updater subagent (Opus 5.6) to converge the install on the latest kit. Use whenever the user says "/update-orc", "update orc", "update the orc pack", "is there a newer orc", "refresh orc", or "get the latest orc-pack".
 ---
 
 # Update Orc
@@ -32,7 +32,7 @@ Only when the project has neither `skills/orc/SKILL.md` nor `skills/orc-review/S
 Determine:
 
 - **Installed version** and **install root** (the `.claude/` or `~/.claude/` directory holding `skills/` and `agents/`).
-- **Source repo** — the GitHub `owner/repo` recorded in provenance; default `rogadev/orc-pack`.
+- **Source repo** — the GitHub `owner/repo` recorded in provenance; default `rogadev/orc-pack`. An update installs that repo's prompts and runs its scripts, so check it first: it must match `^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`, or stop. When it isn't `rogadev/orc-pack`, tell the user which repo the file names, that updating runs that repo's code, and ask before you fetch anything; unattended, stop.
 - **Install kind** — if neither location has a copied `skills/orc/SKILL.md` (or, for a review-suite install, `skills/orc-review/SKILL.md`), this is not a copied install. Say so; if the plugin is installed, tell the user to run `/plugin update orc-pack@orc-pack`. Stop.
 - **Local shape** — which pack files exist, and whether provenance is present. An old install may predate provenance or agents added later; a missing file is expected, not an error.
 
@@ -69,7 +69,7 @@ Also read the **latest release body** (`body` from step 2) for anything not capt
 
 ### 5. Dispatch the updater
 
-Dispatch `orc-updater` **without a `model` parameter**, so its frontmatter's exact id (`claude-opus-5-5`) applies; the `opus` alias would follow an Opus 5 session. Give it:
+Dispatch `orc-updater` **without a `model` parameter**, so its frontmatter's exact id (`claude-opus-5-6`) applies; the `opus` alias would follow an Opus 5 session. Give it:
 
 - The fetched kit path and the target install root, and the `Subset:` and `Declined:` lines when the install's provenance records them.
 - The installed version, the target version, and the full range between them.
@@ -80,22 +80,25 @@ Dispatch `orc-updater` **without a `model` parameter**, so its frontmatter's exa
 
 ### 6. Verify convergence
 
-The update passes only when the install matches the target kit. Run the check yourself, never take the updater's word for it: `node "<kit>/skills/update-orc/references/check-install.mjs" "<kit>" "<install root>"`, with `--allow` for each documented local edit and `--declined` for each piece provenance's `Declined:` line names. It must print `RESULT: PASS`. It covers:
+The update passes only when the install matches the target kit. Run the check yourself, never take the updater's word for it: `node "<kit>/skills/update-orc/references/check-install.mjs" "<kit>" "<install root>"`, with `--allow` for each documented local edit and `--declined` for each piece provenance's `Declined:` line names. It must print `RESULT: PASS`. Its **Project's own** list never fails it; keep that list for the report. It checks the first, second, and third of these; check the rest yourself:
 
 - Every file under the fetched kit's `skills/` and `agents/` exists in the install with the same content, **except** files with a documented, intentional repo-local edit (which must be listed) and pieces the user declined.
-- Every refreshed skill and agent file's `pack:` marker equals the target version, and every frontmatter block still parses (`name` and `description`). Reference files carry no marker; they pass when their content matches the kit's.
-- No file the target kit dropped remains in the install.
+- Every refreshed skill and agent file's `pack:` marker equals the target version. Reference files carry no marker; they pass when their content matches the kit's.
+- No file the target kit dropped remains, inside a pack skill's folder or with a pack marker. For a skill the pack has retired, check that its whole folder is gone, unmarked `references/` files included.
+- Each file passed with `--allow` still has frontmatter that parses, with its `name` and `description`.
 - Every agent the refreshed skills name resolves to a file under the install's `agents/`.
 - `.claude/orc-pack.provenance.md` records the target version, the date, the source, and every file overwritten, renamed, added, or removed.
-- Any third-party-tool re-vet named in the in-range **Update steps** ran.
+- The fallow re-vet below ran, or the report says why not.
 
 A file that differs outside that allowed list is a failure, not a nit — report it under `UPDATE FAILED`.
+
+**Re-vet fallow.** `UPDATE.md`'s fallow phase needs the `dependency-vetter` agent, which the updater can't dispatch, so do it here, in this session. When the project uses fallow and a newer version exists, or an in-range **Update steps** entry names a re-vet, dispatch `dependency-vetter` for that exact version. Install it as `INSTALL.md` says only on `PASS` and with the user's yes, and record the version and verdict in provenance. On anything else, keep the installed version and say so.
 
 ### 7. Report
 
 Lead with the version transition and the size of the jump. Headings, dropping empty ones:
 
-- **Updated** — `x.y.z -> a.b.c` (n releases), which copy (project or global, and its path; when both exist, that the other is left as it was), the files refreshed, added, renamed, replaced, or removed, the install check's summary line, and anything left uncommitted. Quote each **Shadowed for you** line from the check: a personal skill in `~/.claude/skills/` runs instead of the project's for this user, so suggest running `/update-orc` from a folder with no project install (it then updates `~/.claude/`) or removing the personal copy.
+- **Updated** — `x.y.z -> a.b.c` (n releases), which copy (project or global, and its path; when both exist, that the other is left as it was), the files refreshed, added, renamed, replaced, or removed, the install check's summary line, and anything left uncommitted. Name each file the check lists under **Project's own** (a file the kit doesn't ship, which Claude Code loads all the same), so the user can check that each belongs there. Quote each **Shadowed for you** line from the check: a personal skill in `~/.claude/skills/` runs instead of the project's for this user, so suggest running `/update-orc` from a folder with no project install (it then updates `~/.claude/`) or removing the personal copy.
 - **Map** — whether the update used the changelog sections, the diff fallback, or both, and which versions were in range.
 - **Next** — when the install has `orc-review` and the repo has no project review profile (`.claude/skills/deep-review/SKILL.md`), or has a hand-written one with no `based-on: orc-review@` line: run `/orc-review init` in a new session to draft or convert it. When the profile's `template` and `template-reviewed` numbers (inferred from `based-on` when absent, per the kit's `skills/orc-review/references/template-changes.md`) are both below that file's current review template number, name the newer versions' summaries and suggest `/orc-review update` to refresh it or `/orc-review dismiss` to keep it; say nothing when the user has already decided, or when only the pack version moved.
 - **Your call** — this report's only handback section, so it holds two kinds of item: work the update cannot finish without a person (missing access or a credential), with the exact step, and calls only the user can make (accepting a breaking change, deleting a repo-owned file, or overriding a recorded local edit), with your recommendation. Decide anything else yourself, and say under **Updated** what you chose and how to reverse it.

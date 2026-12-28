@@ -142,14 +142,51 @@ function weighted(u) {
   );
 }
 
-// Dollars per million tokens [input, output], from the pack's model tiers. Cache writes cost
-// 1.25x (5 minutes) or 2x (1 hour) the input price and cache reads 0.1x.
-const PRICES = [
-  [/fable/i, [10, 50]],
-  [/sonnet/i, [2, 10]],
-  [/haiku/i, [0.1, 0.5]],
-  [/./, [4, 20]],
-];
+// Dollars per million tokens, from https://platform.claude.com/docs/en/about-claude/pricing on
+// 2026-12-21. Cache writes cost 1.25x (5 minutes) or 2x (1 hour) the input price. A model
+// missing here is left out of the cost and named in usage.md, so add new models as they ship.
+const PRICES = {
+  "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2 },
+  "claude-fable-5-1": { input: 10, output: 50, cacheRead: 0.25 },
+  "claude-fable-5": { input: 10, output: 50, cacheRead: 1 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2 },
+  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2 },
+  "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5 },
+  "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5 },
+  "claude-opus-4-7": { input: 5, output: 25, cacheRead: 0.5 },
+  "claude-opus-4-6": { input: 5, output: 25, cacheRead: 0.5 },
+  "claude-opus-4-5": { input: 5, output: 25, cacheRead: 0.5 },
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1 },
+  "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2 },
+  "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3 },
+  "claude-sonnet-4-5": { input: 3, output: 15, cacheRead: 0.3 },
+  "claude-haiku-5-5": {
+    input: 0.1,
+    output: 0.5,
+    cacheRead: 0.01,
+    // A request whose whole prompt, cached tokens included, is longer than this pays these.
+    longPromptOver: 100_000,
+    longPrompt: { input: 0.5, output: 2.5, cacheRead: 0.05 },
+  },
+  "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1 },
+};
+const FAST_MODE_MULTIPLIER = 2;
+
+// Models that did work in this window and have no price, for usage.md.
+const unpricedModels = new Set();
+
+// The price entry for a transcript's model ID, which can end in a release date
+// (claude-haiku-4-5-20251001) or a context tag ([1m]).
+function priceFor(model) {
+  const id = String(model ?? "")
+    .replace(/\[[^\]]*\]$/, "")
+    .replace(/-\d{8}$/, "");
+  if (Object.hasOwn(PRICES, id)) return PRICES[id];
+  // Claude Code writes its own local messages as <synthetic>; no model ran.
+  if (id !== "<synthetic>") unpricedModels.add(id || "(no model recorded)");
+  return null;
+}
 
 function costOf(lines) {
   const seen = new Set();
@@ -160,17 +197,18 @@ function costOf(lines) {
     if (seen.has(id)) continue;
     seen.add(id);
     const u = o.message.usage;
-    const [pin, pout] = PRICES.find(([re]) =>
-      re.test(o.message.model ?? ""),
-    )[1];
+    const entry = priceFor(o.message.model);
+    if (!entry) continue;
     const write1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
     const write5m = Math.max(0, (u.cache_creation_input_tokens ?? 0) - write1h);
-    const input =
-      (u.input_tokens ?? 0) +
-      1.25 * write5m +
-      2 * write1h +
-      0.1 * (u.cache_read_input_tokens ?? 0);
-    cost += (pin * input + pout * (u.output_tokens ?? 0)) / 1e6;
+    const cacheRead = u.cache_read_input_tokens ?? 0;
+    const prompt = (u.input_tokens ?? 0) + write5m + write1h + cacheRead;
+    const price = prompt > entry.longPromptOver ? entry.longPrompt : entry;
+    const dollars =
+      price.input * ((u.input_tokens ?? 0) + 1.25 * write5m + 2 * write1h) +
+      price.cacheRead * cacheRead +
+      price.output * (u.output_tokens ?? 0);
+    cost += (dollars * (u.speed === "fast" ? FAST_MODE_MULTIPLIER : 1)) / 1e6;
   }
   return cost;
 }
@@ -261,8 +299,12 @@ function roleOf(lines) {
     if (["orc-review", "deep-review"].includes(inv.skill))
       return /^(setup|init|update)\b/.test(inv.args) ? "setup" : "review";
     if (inv.skill === "fix") return "fix";
+    // Only a request that opens with the review's scope ("warnings and nits", "fix the 2
+    // Blockers"), so "show warnings on the settings page" stays a build.
     if (
-      /\b(nits?|warnings?|blockers?|findings?|should.?fix)\b/i.test(inv.args) &&
+      /^(?:(?:please|fix|address|resolve|all|every|only|just|both|of|the|open|remaining|review'?s?|\d|one|two|three|four|five|six|seven|eight|nine|ten)\s+)*(?:nits?|warnings?|blockers?|findings?|should.?fix)\b/i.test(
+        inv.args,
+      ) &&
       !/#?\d{2,}/.test(inv.args)
     )
       return "fix";
@@ -343,10 +385,29 @@ function redact(s) {
       .replace(/https?:\/\/[^\s"'<>]+/g, (u) =>
         u.replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g, "/[redacted]"),
       )
-      .replace(/(authorization:\s*(bearer|basic)\s+)\S+/gi, "$1[redacted]")
+      // A header, as text or as a JSON field: the scheme stays, the credential goes.
       .replace(
-        /\b(password|passwd|secret|token|api[-_]?key|access[-_]?key)(\s*[=:]\s*)\S+/gi,
-        "$1$2[redacted]",
+        /(authorization\\?["']?\s*[:=]\s*\\?["']?)((?:bearer|basic|token)\s+)?[^\s"'\\]+/gi,
+        (_, head, scheme) => `${head}${scheme ?? ""}[redacted]`,
+      )
+      .replace(
+        /(cookie\\?["']?\s*:\s*\\?["']?)[^\s=;"']+=[^\s;"']+(?:;\s*[^\s=;"']+(?:=[^\s;"']+)?)*/gi,
+        "$1[redacted]",
+      )
+      // A named credential, whatever the name carries around the word (DB_PASSWORD, "clientSecret")
+      // and whether the value is quoted. Token counts (inputTokens) stay.
+      .replace(
+        /(?<![\w-])([\w-]*(?:password|passwd|pwd|secret|token(?!s\b)|api[-_]?key|access[-_]?key|private[-_]?key)[\w-]*\\?["']?\s*[=:]\s*)(?:\\"(?:(?!\\").)*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi,
+        "$1[redacted]",
+      )
+      // The same names as flags, then curl's -u user:password.
+      .replace(
+        /(--[\w-]*(?:password|passwd|pwd|secret|token(?!s\b)|api[-_]?key|access[-_]?key|private[-_]?key)[\w-]*\s+)(?!-)(?:\\"(?:(?!\\").)*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi,
+        "$1[redacted]",
+      )
+      .replace(
+        /((?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:)[^\s"']+/g,
+        "$1[redacted]",
       )
       .replace(/\/\/[^/\s:@]+:[^/\s@]+@/g, "//[redacted]@")
       .replace(
@@ -458,9 +519,12 @@ function summarizeSubagents(sessionDir) {
   for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"))) {
     const base = f.replace(/\.jsonl$/, "");
     const metaPath = path.join(dir, `${base}.meta.json`);
-    const meta = fs.existsSync(metaPath)
-      ? JSON.parse(fs.readFileSync(metaPath, "utf8"))
-      : {};
+    let meta = {};
+    try {
+      meta = JSON.parse(fs.readFileSync(metaPath, "utf8")) ?? {};
+    } catch {
+      // Missing, or half-written by a session still running: the transcript still counts.
+    }
     const lines = readLines(path.join(dir, f));
     const usage = addUsage(emptyUsage(), lines);
     const cost = costOf(lines);
@@ -677,9 +741,14 @@ const money = (n) => `$${n.toFixed(2)}`;
 const total = (arr, k) => arr.reduce((n, s) => n + s[k], 0);
 md.push("## Per issue", "");
 md.push(
-  `Cost is dollars at the pack's model prices, main session plus subagents. Active minutes leave out time spent waiting for the user. Issues are the ones a build session worked${closed ? " that closed as completed" : " (pass --closed to count only closed ones)"}; review and fix sessions count as overhead on them.`,
+  `Cost is dollars at Anthropic's list prices as of 2026-12-21, with each model's own cache-read price and fast mode at 2x, main session plus subagents. Active minutes leave out time spent waiting for the user. Issues are the ones a build session worked${closed ? " that closed as completed" : " (pass --closed to count only closed ones)"}; review and fix sessions count as overhead on them.`,
   "",
 );
+if (unpricedModels.size)
+  md.push(
+    `**No price for ${[...unpricedModels].map((m) => oneLine(m, 60)).join(", ")}:** its cost is left out of these figures. Add it to \`PRICES\` in \`usage.mjs\`.`,
+    "",
+  );
 md.push("| Role | Sessions | Cost | Active minutes | Prompts |");
 md.push("| --- | --- | --- | --- | --- |");
 for (const role of ["build", "review", "fix", "setup"]) {

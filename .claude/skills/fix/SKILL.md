@@ -1,6 +1,6 @@
 ---
 name: fix
-pack: orc-pack@2.7.1
+pack: orc-pack@2.12.0
 description: Fixes what a review found by running /orc on its findings in this session, committing each fix. "/fix" takes the findings worth fixing this round, by best judgement; "/fix all" takes every Blocker, Warning, and Nit; "and push" at the end also pushes. For example "/fix", "/fix all", "/fix and push", or "/fix all but leave the debug page".
 argument-hint: "[all] [<report path>] [and push] [<more instructions>]"
 disable-model-invocation: true
@@ -15,3 +15,5 @@ disable-model-invocation: true
 3. **The rest** of the arguments, as the owner wrote them, for example `and push` or `but leave the debug page`. Where they narrow the scope, they win.
 
 For example, `/fix all and push` runs orc with "Fix every finding in the review, at scope All, and push." Everything about the run is orc's; this file only builds the request.
+
+**After a compaction,** read orc's `SKILL.md` again in full before you continue. Claude Code carries over only this file.

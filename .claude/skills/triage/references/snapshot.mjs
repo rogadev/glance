@@ -453,9 +453,14 @@ function similar(tok, pool, selfNumber) {
 }
 
 // The extension must start with a letter, so version strings such as "5.5/5.6" don't match, and
-// has no length cap, so long ones such as ".webmanifest" aren't cut short.
-const PATH_RE =
-  /(?:^|[\s`'"([])((?:\.{0,2}\/)?(?:[\w@.-]+\/)+[\w@.-]+\.[A-Za-z][A-Za-z0-9]*)(?::\d+(?:[-:]\d+)?)?/g;
+// has no length cap, so long ones such as ".webmanifest" aren't cut short. A segment can hold a
+// route file's `+` prefix, `[param]`, or `(group)`; the brackets have to pair up, so a Markdown
+// link's text and target aren't read as one path.
+const PATH_SEGMENT = String.raw`(?:[\w@.+-]|\[{1,2}[\w.=-]+\]{1,2}|\([\w.-]+\))+`;
+const PATH_RE = new RegExp(
+  String.raw`(?:^|[\s\x60'"([])((?:\.{0,2}\/)?(?:${PATH_SEGMENT}\/)+${PATH_SEGMENT}\.[A-Za-z][A-Za-z0-9]*)(?::\d+(?:[-:]\d+)?)?`,
+  "g",
+);
 
 function pathsIn(text) {
   const found = new Set();
@@ -501,7 +506,13 @@ function checkPath(p) {
   );
   if (suffixHits.length)
     return { path: p, exists: true, resolved: suffixHits.slice(0, 3) };
-  const moved = byBasename.get(path.posix.basename(p)) ?? [];
+  // A shared name such as index.ts or SKILL.md says nothing on its own, so a move is suggested
+  // only for a file whose folder also matches, or whose name is unique in the repo.
+  const parent = (f) => path.posix.basename(path.posix.dirname(f));
+  const sameName = byBasename.get(path.posix.basename(p)) ?? [];
+  const sameFolder = sameName.filter((f) => parent(f) === parent(p));
+  const moved =
+    sameFolder.length || sameName.length > 1 ? sameFolder : sameName;
   return { path: p, exists: false, maybeMovedTo: moved.slice(0, 3) };
 }
 
@@ -695,9 +706,12 @@ const open = openRaw.map((i) => {
       number: s.number,
       state: s.state,
     })),
-    textBlockedBy: [...(i.body ?? "").matchAll(/blocked by:?\s+#(\d+)/gi)].map(
-      (m) => Number(m[1]),
-    ),
+    // "Blocked by #12, #13 and #14" names three.
+    textBlockedBy: [
+      ...(i.body ?? "").matchAll(
+        /blocked by:?\s+(#\d+(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)#\d+)*)/gi,
+      ),
+    ].flatMap((m) => [...m[1].matchAll(/#(\d+)/g)].map((n) => Number(n[1]))),
     duplicateOf,
     inProgress:
       labelNames.some((l) => /in[ -]?progress/i.test(l)) ||

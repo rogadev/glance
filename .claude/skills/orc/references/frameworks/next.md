@@ -4,7 +4,7 @@ Next-specific rules on top of the standards files. The repo's own docs and patte
 
 ## Check the version first
 
-Read the installed `next` version from the lockfile or `node_modules/next/package.json`, and check whether the repo uses the App Router (`app/`), the Pages Router (`pages/`), or both. Next changes conventions between majors, for example caching defaults, async request APIs (`params`, `searchParams`, `cookies()`, and `headers()` are async in recent versions), and the middleware file (renamed to `proxy.ts` in newer versions). When this playbook and the installed version's docs disagree, the installed version wins. Never apply App Router rules to a Pages Router file.
+Read the installed `next` version from the lockfile or `node_modules/next/package.json`, and check whether the repo uses the App Router (`app/`), the Pages Router (`pages/`), or both. Next changes conventions between majors, for example caching defaults, async request APIs (`params`, `searchParams`, `cookies()`, and `headers()` are async in recent versions), the middleware file (renamed to `proxy.ts` in Next 16), and linting (`next lint` is gone in Next 16). When this playbook and the installed version's docs disagree, the installed version wins. Never apply App Router rules to a Pages Router file.
 
 ## Server and client components (App Router)
 
@@ -24,7 +24,7 @@ Read the installed `next` version from the lockfile or `node_modules/next/packag
 ## Mutations
 
 - **Server actions or route handlers, following the repo.** A server action is a public endpoint: validate its input with the repo's schema library and check authorization inside it, every time.
-- **Revalidate what the mutation changes** (`revalidatePath`, `revalidateTag`) so reads refresh.
+- **Revalidate what the mutation changes** so reads refresh. On Next 16, `updateTag` in a server action shows the user their own write at once, and `revalidateTag` needs a second argument, a cache profile (`revalidateTag('posts', 'max')`), and serves stale data while it refreshes; the one-argument form is a type error. `revalidatePath` works on both.
 - **Forms use actions** so they work before hydration, with `useActionState` or `useFormStatus` for pending and error states.
 
 ## Routing files
@@ -38,7 +38,8 @@ Read the installed `next` version from the lockfile or `node_modules/next/packag
 
 - **`next/image`** with dimensions or `fill` plus `sizes`; **`next/font`** for fonts; **`next/link`** for internal navigation.
 - **Dynamic import** heavy client-only components with `next/dynamic`.
-- **Keep middleware or proxy logic light.** It runs on every matched request.
+- **Keep middleware or proxy logic light.** It runs on every matched request. On Next 16, `proxy.ts` runs on Node.js only.
+- **Middleware or proxy is never the only authorization check.** Bypasses have shipped in Next itself, and a server action or route handler can be reached without the page in front of it. Check again where the data is read or written.
 
 ## Next-specific slop
 
@@ -51,4 +52,4 @@ Read the installed `next` version from the lockfile or `node_modules/next/packag
 
 ## Deployment
 
-Vercel is Next's native target (see the Vercel playbook). On Cloudflare, Next runs through the OpenNext adapter; read bindings with the adapter's context helper and respect the Workers runtime (see the Cloudflare playbook).
+Vercel is Next's native target (see the Vercel playbook). On Cloudflare, Next runs through vinext (which Cloudflare recommends for new apps) or the OpenNext adapter; follow the one the repo uses, read bindings the way it documents, and respect the Workers runtime (see the Cloudflare playbook).

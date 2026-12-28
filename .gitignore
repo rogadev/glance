@@ -6,3 +6,5 @@ paint.new.exe
 node_modules/
 .DS_Store
 *.log
+# Saved review reports and the review ledger.
+/tmp/reviews/
