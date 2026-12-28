@@ -2,7 +2,7 @@
 
 Write `$D/report.md` in this shape. Drop a section that has nothing in it, except **Change plan** and **Decisions for you**, which say "None" when empty. Two readers use it: the owner (and perhaps a project manager) reads the summary, the project section, the milestones, and the build order; the owner approves the change plan item by item. Keep the top half free of paths and symbols; evidence lives in the change plan and the map.
 
-Give every change-plan item an ID (`C1`, `R3`, `M2`, and so on) so the owner can approve "all except C4, R2". Name an issue's author in a close item when it isn't the owner, so they know who will be notified.
+Give every change-plan item an ID (`C1`, `R3`, `M2`, and so on) so the owner can approve "all except C4, R2". Name an issue's author, and anyone assigned to it, in every item that closes it, merges it, rewrites it, or changes a line in it when they aren't the owner, so the owner approves the change knowing whose issue it is.
 
 ```markdown
 # Board triage: <owner/repo>, <YYYY-MM-DD>
@@ -67,11 +67,11 @@ or work whose commit has no closing keyword), each to close by hand after the pr
 
 ### Merge duplicates (C)
 
-- C2 #<n> into #<kept>: <why they are one outcome>. Moves over: <what, or nothing>.
+- C2 #<n> (by @<author>, when not the owner) into #<kept>: <why they are one outcome>. Moves over: <what, or nothing>.
 
 ### Rewrite, update, or split, through /issues (R)
 
-- R1 #<n> <title>: <update | rewrite | split>. <What is wrong now> -> <what the new body says>.
+- R1 #<n> <title> (by @<author>, when not the owner): <update | rewrite | split>. <What is wrong now> -> <what the new body says>.
   Evidence: <...>. Then: <milestone>, <priority>.
 
 ### New issues, through /issues (N)
@@ -89,7 +89,7 @@ or work whose commit has no closing keyword), each to close by hand after the pr
 
 ### Dependencies (D)
 
-- D1 #<later> blocked by #<earlier>: <the real reason>. (Or: remove the link, and why.)
+- D1 #<later> (by @<author>, when not the owner) blocked by #<earlier>: <the real reason>. (Or: remove the link, and why.)
 
 ### Ranking rule and house rules
 

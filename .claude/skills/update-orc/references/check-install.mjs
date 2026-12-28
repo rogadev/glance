@@ -12,8 +12,12 @@
 // --declined names a skill directory or agent file the user chose not to install (for example
 // skills/shipcheck or agents/fallow.md), so its absence is reported, not failed.
 //
-// Exit code 0 means the install matches the kit apart from the allowed and declined paths;
-// 1 means something is missing, different, or stale; 2 means bad arguments.
+// The report also names the project's own skills and agents, the files under skills/ and agents/
+// that aren't the pack's, because Claude Code loads those too. They never fail the check.
+//
+// Exit code 0 means the install matches the kit apart from the allowed and declined paths and
+// the project's own files; 1 means something is missing, different, or stale; 2 means bad
+// arguments.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -47,14 +51,23 @@ function norm(p) {
   return p.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
-function walk(root, sub) {
+const OS_JUNK = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
+
+// Every file under root/sub, following links, because a skill folder can be one. `parents` holds
+// the real paths above this folder, so a link back to one of them can't loop.
+function walk(root, sub, parents = []) {
   const out = [];
   const base = path.join(root, sub);
   if (!fs.existsSync(base)) return out;
-  for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
-    const rel = `${sub}/${entry.name}`;
-    if (entry.isDirectory()) out.push(...walk(root, rel));
-    else out.push(rel);
+  const real = fs.realpathSync(base);
+  if (parents.includes(real)) return out;
+  for (const name of fs.readdirSync(base)) {
+    if (OS_JUNK.has(name)) continue;
+    const rel = `${sub}/${name}`;
+    // A broken link has no stat; it reads as missing, not as a file.
+    const stat = fs.statSync(path.join(root, rel), { throwIfNoEntry: false });
+    if (stat?.isDirectory()) out.push(...walk(root, rel, [...parents, real]));
+    else if (stat) out.push(rel);
   }
   return out;
 }
@@ -87,6 +100,7 @@ const result = {
   preserved: [],
   declined: [],
   stale: [],
+  projectOwned: [],
 };
 
 for (const rel of kitFiles) {
@@ -107,7 +121,8 @@ for (const rel of kitFiles) {
 
 // Stale: any file inside a pack skill's directory that the kit doesn't ship (the directory is
 // the pack's, so an extra file there is an orphan), or a pack-marked skill or agent the kit no
-// longer ships. Unmarked files elsewhere in agents/ and skills/ are the repo's own.
+// longer ships. Any other file in agents/ or skills/ is the project's own, such as its review
+// profile or a repo lane.
 for (const rel of [
   ...walk(installRoot, "skills"),
   ...walk(installRoot, "agents"),
@@ -117,7 +132,7 @@ for (const rel of [
   const inPackSkill = parts[0] === "skills" && kitSkills.includes(parts[1]);
   const marked =
     rel.endsWith(".md") && hasMarker(read(path.join(installRoot, rel)));
-  if (inPackSkill || marked) result.stale.push(rel);
+  (inPackSkill || marked ? result.stale : result.projectOwned).push(rel);
 }
 
 // Personal skills outrank project skills of the same name in Claude Code, so a stale or
@@ -158,7 +173,8 @@ console.log(`orc-pack install check: kit ${version}, install ${installRoot}`);
 console.log(
   `${result.match.length} match, ${result.missing.length} missing, ${result.differ.length} different, ` +
     `${result.repoOwned.length} repo-owned at a pack name, ${result.stale.length} stale, ` +
-    `${result.preserved.length} preserved, ${result.declined.length} declined`,
+    `${result.preserved.length} preserved, ${result.declined.length} declined, ` +
+    `${result.projectOwned.length} project's own`,
 );
 section("Missing", result.missing, ": copy from the kit");
 section(
@@ -174,6 +190,11 @@ section(
 section("Stale", result.stale, ": the kit no longer ships these; remove them");
 section("Preserved local edits", result.preserved);
 section("Declined by the user", result.declined);
+section(
+  "Project's own",
+  result.projectOwned,
+  ": not from the kit; check that each belongs here",
+);
 section(
   "Shadowed for you",
   shadows,

@@ -1,6 +1,6 @@
 ---
 name: typecheck
-pack: orc-pack@2.7.1
+pack: orc-pack@2.12.0
 description: Run the repo's type checker and report raw results. Use when you need to verify type safety before or after code changes.
 tools:
   - Bash

@@ -60,10 +60,29 @@ const scrub = (s) =>
     .replace(/https?:\/\/[^\s"'<>]+/g, (u) =>
       u.replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g, "/[redacted]"),
     )
-    .replace(/(authorization:\s*(bearer|basic)\s+)\S+/gi, "$1[redacted]")
+    // A header, as text or as a JSON field: the scheme stays, the credential goes.
     .replace(
-      /\b(password|passwd|secret|token|api[-_]?key|access[-_]?key)(\s*[=:]\s*)\S+/gi,
-      "$1$2[redacted]",
+      /(authorization\\?["']?\s*[:=]\s*\\?["']?)((?:bearer|basic|token)\s+)?[^\s"'\\]+/gi,
+      (_, head, scheme) => `${head}${scheme ?? ""}[redacted]`,
+    )
+    .replace(
+      /(cookie\\?["']?\s*:\s*\\?["']?)[^\s=;"']+=[^\s;"']+(?:;\s*[^\s=;"']+(?:=[^\s;"']+)?)*/gi,
+      "$1[redacted]",
+    )
+    // A named credential, whatever the name carries around the word (DB_PASSWORD, "clientSecret")
+    // and whether the value is quoted. Token counts (inputTokens) stay.
+    .replace(
+      /(?<![\w-])([\w-]*(?:password|passwd|pwd|secret|token(?!s\b)|api[-_]?key|access[-_]?key|private[-_]?key)[\w-]*\\?["']?\s*[=:]\s*)(?:\\"(?:(?!\\").)*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi,
+      "$1[redacted]",
+    )
+    // The same names as flags, then curl's -u user:password.
+    .replace(
+      /(--[\w-]*(?:password|passwd|pwd|secret|token(?!s\b)|api[-_]?key|access[-_]?key|private[-_]?key)[\w-]*\s+)(?!-)(?:\\"(?:(?!\\").)*\\"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\S+)/gi,
+      "$1[redacted]",
+    )
+    .replace(
+      /((?:^|\s)(?:-u|--user)\s+["']?[^\s:"']+:)[^\s"']+/g,
+      "$1[redacted]",
     )
     .replace(/\/\/[^/\s:@]+:[^/\s@]+@/g, "//[redacted]@")
     .replace(
@@ -122,7 +141,10 @@ for (const pass of PASSES) {
     });
     const row = { pass: pass.name, flow: flow.name };
     try {
-      await page.goto(baseUrl + flow.path, { waitUntil: "networkidle" });
+      await page.goto(
+        `${base.origin}${basePath}/${flow.path.replace(/^\/+/, "")}`,
+        { waitUntil: "networkidle" },
+      );
       Object.assign(row, await flow.check(page));
       Object.assign(
         row,
@@ -135,7 +157,7 @@ for (const pass of PASSES) {
         })),
       );
     } catch (e) {
-      row.failure = String(e).split("\n")[0];
+      row.failure = scrub(String(e).split("\n")[0]);
     }
     row.errors = errors;
     row.screenshot = join(outDir, `${pass.name}-${flow.name}.png`);

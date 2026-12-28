@@ -25,6 +25,7 @@ Read the installed `astro` version and the config's `output` mode and adapter. R
 - **Fetch in frontmatter or endpoints, on the server.**
 - **Actions (`astro:actions`)** for mutations, with an input schema, called from forms or islands. Expected failures throw an `ActionError` with a code in the handler; callers handle the returned `error` rather than assuming success.
 - **Static or on-demand rendering is a deliberate per-page choice** (`export const prerender`). Personalized or auth-dependent pages are never prerendered.
+- **Check authorization inside each action and endpoint,** not only in middleware or on the page that shows the form.
 
 ## Environment
 
@@ -47,4 +48,4 @@ Read the installed `astro` version and the config's `output` mode and adapter. R
 
 ## Deployment
 
-With `@astrojs/cloudflare`, read bindings through the adapter's runtime access (`Astro.locals.runtime.env`, or the `cloudflare:workers` `env` import in newer setups). With `@astrojs/vercel`, choose static, serverless, or ISR per route deliberately. See the platform playbooks.
+With `@astrojs/cloudflare`, read bindings with `import { env } from 'cloudflare:workers'`. Current adapter versions removed `Astro.locals.runtime` and Cloudflare Pages support; use `Astro.locals.runtime.env` only when the installed adapter still has it. With `@astrojs/vercel`, choose static, serverless, or ISR per route deliberately. See the platform playbooks.

@@ -2,10 +2,14 @@
 
 Rules for repos that deploy to Vercel, on top of the standards files. The repo's own docs and patterns still win.
 
+## Check the version first
+
+Vercel's defaults change by project age, plan, and framework version. Read `vercel.json`, the framework version, and any documented project settings (Fluid compute, function duration, memory). When this playbook and Vercel's current docs disagree, the docs win.
+
 ## Runtimes
 
-- **The Node.js runtime is the default** for functions and supports the full Node API. The Edge runtime is a restricted, web-API-only environment; use it only when the repo already does or when a route genuinely benefits, and check every dependency runs there.
-- **Functions are stateless.** No reliance on in-memory state between invocations, and no filesystem writes outside `/tmp`, which does not persist.
+- **The Node.js runtime is the default** for functions and supports the full Node API. Vercel recommends moving off the Edge runtime, and `runtime = 'edge'` is deprecated from Next.js 16.3: new code choosing it is a finding.
+- **An instance is shared, and doesn't last.** With Fluid compute, the default for new projects, one instance serves several requests at once with the same module state. Never keep per-request or per-user data in module scope: it leaks to another user. Don't rely on memory surviving to a later request either, and write files only to `/tmp`, which does not persist.
 - **Background work uses `waitUntil`** from `@vercel/functions` (or the framework's equivalent), never an unawaited promise.
 
 ## Configuration and secrets
@@ -24,12 +28,13 @@ Rules for repos that deploy to Vercel, on top of the standards files. The repo's
 
 ## Cost and limits
 
+- **Request and response bodies are capped at 4.5 MB** by default (a streamed response isn't, and a larger request limit is in beta). Send large uploads straight to storage from the browser.
 - **Function duration and memory are bounded by plan and config.** Stream long responses, and move long jobs to a queue or background function.
-- **Image optimization and edge middleware are billed per use.** Keep middleware matchers narrow and its logic light, and let static assets bypass it.
+- **Image optimization and routing middleware are billed per use.** Keep middleware matchers narrow and its logic light, and let static assets bypass it.
 
 ## Vercel-specific slop
 
-- Edge runtime chosen by default with no reason, then Node-only dependencies patched around.
+- Edge runtime in new code, then Node-only dependencies patched around.
 - Unpooled database connections opened per request.
 - Middleware that matches every path, including static assets.
 - Fire-and-forget promises in functions.

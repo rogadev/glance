@@ -1,10 +1,28 @@
 # orc-pack provenance
 
-- Pack version: 2.7.1 (released)
+- Pack version: 2.12.0 (released)
 - Source repo: rogadev/orc-pack (https://github.com/rogadev/orc-pack)
-- Source commit: c88a72a (tag v2.7.1)
+- Source commit: 9e5a154 (tag v2.12.0)
 - Scope: project
-- Installed: 2026-12-07, by `/orc-review update` (its **Pack files first** step), so the committed `/deep-review` profile works for anyone who clones the repo. Before this, the repo ran the pack from the global `~/.claude/` install.
+- Installed: 2026-12-07, by `/orc-review update` (its **Pack files first** step), so the committed `/deep-review` profile works for anyone who clones the repo. Updated 2026-12-28. Before this, the repo ran the pack from the global `~/.claude/` install.
+
+## 2026-12-28 update (v2.7.1 -> v2.12.0)
+
+Applied by `/orc-review update`. Before copying, every installed pack file was compared with the v2.7.1 tag: none differed, so there were no local edits to keep. Then every file under the v2.12.0 kit's `skills/` and `agents/` (tag v2.12.0, commit 9e5a154) was copied over the install. The same run moved the review profile from template 6 to 9 and added the review ledger script.
+
+- Added (6):
+  - agents/change-reviewer.md
+  - skills/orc-review/references/ledger.mjs
+  - skills/orc-review/references/setup.md
+  - skills/orc/references/branches.md
+  - skills/orc/references/progress-bar.md
+  - skills/orc/references/sessions.md
+- Overwritten (43): 38 with content changes, and 5 where only the `pack:` marker moved (agents/fallow.md, agents/lint.md, agents/test.md, agents/typecheck.md, skills/retro/SKILL.md).
+- Removed or renamed (0): none.
+- Unchanged: 6 reference files already matched the kit.
+- Declined: none.
+- Fallow: not changed or vetted by this run. The global fallow CLI is 3.59.1; the latest on npm is 4.1.0, and its vet is pending.
+- Verification: `check-install.mjs <kit v2.12.0> .claude` printed `RESULT: PASS`.
 
 ## 2026-12-07 update (v2.7.0 -> v2.7.1)
 
